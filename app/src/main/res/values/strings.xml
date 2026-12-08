@@ -1,4 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LocalMind</string>
+
+    <string name="subtitle">本地 AI · 独立 Android 原型 v0.1.0</string>
+
+    <string name="choose_model">选择 GGUF 模型文件</string>
+    <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件。</string>
+    <string name="model_selected">已选择模型文件：\n%1$s</string>
+
+    <string name="section_chat">对话</string>
+    <string name="welcome">LocalMind 原型已启动。\n\n当前 APK 先验证界面、文件选择和安装流程；本版本尚未接入 llama.cpp 推理引擎，因此不会假装模型已经运行。</string>
+
+    <string name="prompt_hint">输入消息（推理引擎接入后启用）</string>
+    <string name="send">发送</string>
+    <string name="footer">安全策略：普通应用权限 · 不需要 Root · 不修改系统分区</string>
+
+    <string name="need_model_first">请先选择模型文件。</string>
+    <string name="engine_not_ready">模型文件已选中，但当前构建尚未集成推理引擎。</string>
+    <string name="transcript_turn">你：%1$s\nLocalMind：%2$s</string>
+    <string name="model_uri_acquired">[系统] 已取得模型文件 URI。下一阶段接入 llama.cpp。</string>
 </resources>

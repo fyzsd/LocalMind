@@ -32,14 +32,14 @@ class MainActivity : Activity() {
         }
 
         val title = TextView(this).apply {
-            text = "LocalMind"
+            text = getString(R.string.app_name)
             textSize = 28f
             setTextColor(0xFF172033.toInt())
         }
         page.addView(title)
 
         val subtitle = TextView(this).apply {
-            text = "本地 AI · 独立 Android 原型 v0.1.0"
+            text = getString(R.string.subtitle)
             textSize = 14f
             setPadding(0, dp(4), 0, dp(20))
             setTextColor(0xFF667085.toInt())
@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         page.addView(subtitle)
 
         val choose = Button(this).apply {
-            text = "选择 GGUF 模型文件"
+            text = getString(R.string.choose_model)
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -59,7 +59,7 @@ class MainActivity : Activity() {
         page.addView(choose, matchWrap())
 
         modelStatus = TextView(this).apply {
-            text = "尚未选择模型。请先选择手机存储中的 .gguf 文件。"
+            text = getString(R.string.model_none)
             textSize = 13f
             setPadding(0, dp(12), 0, dp(18))
             setTextColor(0xFF475467.toInt())
@@ -67,7 +67,7 @@ class MainActivity : Activity() {
         page.addView(modelStatus)
 
         val divider = TextView(this).apply {
-            text = "对话"
+            text = getString(R.string.section_chat)
             textSize = 18f
             setTextColor(0xFF172033.toInt())
             setPadding(0, dp(8), 0, dp(8))
@@ -76,7 +76,7 @@ class MainActivity : Activity() {
 
         val scroll = ScrollView(this)
         transcript = TextView(this).apply {
-            text = "LocalMind 原型已启动。\n\n当前 APK 先验证界面、文件选择和安装流程；本版本尚未接入 llama.cpp 推理引擎，因此不会假装模型已经运行。"
+            text = getString(R.string.welcome)
             textSize = 15f
             setTextColor(0xFF344054.toInt())
             setPadding(dp(16), dp(16), dp(16), dp(16))
@@ -88,19 +88,22 @@ class MainActivity : Activity() {
         ))
 
         prompt = EditText(this).apply {
-            hint = "输入消息（推理引擎接入后启用）"
+            hint = getString(R.string.prompt_hint)
             textSize = 15f
         }
         page.addView(prompt, matchWrap())
 
         val send = Button(this).apply {
-            text = "发送"
+            text = getString(R.string.send)
             setOnClickListener {
                 val message = prompt.text.toString().trim()
                 if (message.isNotEmpty()) {
-                    val prefix = if (modelUri == null) "请先选择模型文件。" else
-                        "模型文件已选中，但当前构建尚未集成推理引擎。"
-                    transcript.append("\n\n你：$message\nLocalMind：$prefix")
+                    val prefix = getString(
+                        if (modelUri == null) R.string.need_model_first else R.string.engine_not_ready
+                    )
+                    transcript.append(
+                        "\n\n" + getString(R.string.transcript_turn, message, prefix)
+                    )
                     prompt.text.clear()
                 }
             }
@@ -108,7 +111,7 @@ class MainActivity : Activity() {
         page.addView(send, matchWrap())
 
         val footer = TextView(this).apply {
-            text = "安全策略：普通应用权限 · 不需要 Root · 不修改系统分区"
+            text = getString(R.string.footer)
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(0xFF667085.toInt())
@@ -177,8 +180,8 @@ class MainActivity : Activity() {
             } catch (_: SecurityException) {
                 // 部分文档提供方不授予持久化权限，不影响本次会话使用
             }
-            modelStatus.text = "已选择模型文件：\n$uri"
-            transcript.append("\n\n[系统] 已取得模型文件 URI。下一阶段接入 llama.cpp。")
+            modelStatus.text = getString(R.string.model_selected, uri.toString())
+            transcript.append("\n\n" + getString(R.string.model_uri_acquired))
         }
     }
 
