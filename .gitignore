@@ -1,0 +1,19 @@
+# Gradle / Android 构建产物
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 密钥与凭据：绝不入库
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# 系统垃圾
+.DS_Store
+Thumbs.db

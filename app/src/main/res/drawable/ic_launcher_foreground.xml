@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- 对话气泡 -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M36,32 H72 A8,8 0 0 1 80,40 V62 A8,8 0 0 1 72,70 H50 L38,80 V70 H36 A8,8 0 0 1 28,62 V40 A8,8 0 0 1 36,32 Z" />
+
+    <!-- 气泡内三个点：表示本地推理的“思考” -->
+    <path
+        android:fillColor="#FF16233B"
+        android:pathData="M44,48 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 Z" />
+    <path
+        android:fillColor="#FF16233B"
+        android:pathData="M54,48 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 Z" />
+    <path
+        android:fillColor="#FF16233B"
+        android:pathData="M64,48 m-3.5,0 a3.5,3.5 0 1,0 7,0 a3.5,3.5 0 1,0 -7,0 Z" />
+</vector>
