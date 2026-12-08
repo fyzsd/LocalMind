@@ -3,10 +3,43 @@
 #include <algorithm>
 #include <cstdio>
 #include <ctime>
+#include <deque>
+#include <mutex>
 #include <vector>
 
 namespace lmcore {
 namespace {
+
+std::mutex g_log_mutex;
+std::deque<std::string> g_log_lines;
+constexpr size_t kMaxLogLines = 400;
+
+void log_callback(ggml_log_level level, const char * text, void * /*user_data*/) {
+    if (!text) return;
+    const char * tag = "[i]";
+    switch (level) {
+        case GGML_LOG_LEVEL_ERROR: tag = "[E]"; break;
+        case GGML_LOG_LEVEL_WARN:  tag = "[W]"; break;
+        case GGML_LOG_LEVEL_DEBUG: tag = "[d]"; break;
+        default: break;
+    }
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    std::string buf(text);
+    size_t start = 0;
+    while (start <= buf.size()) {
+        size_t nl = buf.find('\n', start);
+        if (nl == std::string::npos) nl = buf.size();
+        std::string line = buf.substr(start, nl - start);
+        if (!line.empty()) {
+            if (line.size() > 500) line.resize(500);
+            g_log_lines.emplace_back(std::string(tag) + " " + line);
+            while (g_log_lines.size() > kMaxLogLines) g_log_lines.pop_front();
+        }
+        if (nl == buf.size()) break;
+        start = nl + 1;
+    }
+}
+
 
 // 提交一批 token。用最朴素的 llama_batch 结构体，避免依赖新旧 batch 助手 API。
 int32_t decode_chunk(llama_context * ctx, const std::vector<llama_token> & toks, int n_past,
@@ -40,6 +73,26 @@ int32_t decode_chunk(llama_context * ctx, const std::vector<llama_token> & toks,
 
 }  // namespace
 
+void install_logger() {
+    static std::once_flag once;
+    std::call_once(once, [] { llama_log_set(log_callback, nullptr); });
+}
+
+std::string dump_log() {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    std::string out;
+    for (const auto & line : g_log_lines) {
+        out += line;
+        out += '\n';
+    }
+    return out;
+}
+
+void clear_log() {
+    std::lock_guard<std::mutex> lock(g_log_mutex);
+    g_log_lines.clear();
+}
+
 size_t utf8_complete_prefix(const std::string & s) {
     size_t i = 0;
     while (i < s.size()) {
@@ -59,6 +112,7 @@ size_t utf8_complete_prefix(const std::string & s) {
 Session * load(const std::string & path, int n_ctx, int n_threads) {
     if (path.empty()) return nullptr;
 
+    install_logger();
     llama_backend_init();
 
     llama_model_params mparams = llama_model_default_params();

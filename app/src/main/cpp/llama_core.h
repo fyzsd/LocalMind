@@ -43,6 +43,14 @@ void release(Session * s);
 bool generate(Session * s, const std::string & user_text, const GenParams & params,
               const TokenCb & on_token);
 
+// 把 llama.cpp / ggml 的日志重定向到内存环形缓冲，便于在 app 内查看与反馈。
+void install_logger();
+
+// 最近若干行日志（native 侧产生的，不含 Java 层）。
+std::string dump_log();
+
+void clear_log();
+
 // 一个汉字可能被切成两个 token，这里只在凑齐完整字符后才回调。
 size_t utf8_complete_prefix(const std::string & s);
 

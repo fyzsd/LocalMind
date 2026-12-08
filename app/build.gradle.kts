@@ -11,8 +11,8 @@ android {
         applicationId = "app.localmind"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.2.2"
+        versionCode = 15
+        versionName = "0.5.3"
 
         resourceConfigurations += listOf("zh", "en")
 
@@ -46,6 +46,11 @@ android {
 
     // native 库不在 Gradle 里编译（ARM64 主机没有可用的 NDK clang / ninja），
     // 由 scripts/build-native.sh 预编译后放进 src/main/jniLibs/。
+    // .gguf 已经是压缩过的量化权重，再压一遍只会让解压变慢
+    androidResources {
+        noCompress += "gguf"
+    }
+
     // 目标机型是手机，ChromeOS 的 x86_64 ABI 提示与本项目无关
     lint {
         disable += setOf("ChromeOsAbiSupport", "TypographyDashes")

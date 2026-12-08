@@ -2,7 +2,7 @@
 
 独立 Android APK，在手机上**完全离线**运行本地大模型。不 Root、不修改系统分区、不联网推理，只用普通应用权限。
 
-## 当前版本 0.2.1：已接入 llama.cpp
+## 当前版本 0.5.3：离线推理 + 可选在线通道
 
 相比 0.1.0（只有 UI 骨架），这一版把推理引擎真正编译并打包进去了：
 
@@ -40,12 +40,33 @@
 **仍未验证**：这些代码在 Android/bionic 上的运行期表现。JNI 包装层、`System.loadLibrary`、
 SAF 的 fd 直传路径只能真机验证。
 
+## 在线接口（可选）
+
+App 默认纯离线。想用云端模型时有两种方式，**密钥都不会进仓库**：
+
+1. App 内「在线接口设置（Key）」直接填 base_url / model / key，保存到
+   `/sdcard/Android/data/app.localmind/files/localmind.json`
+2. 直接编辑上面这个 json 的 `online` 段
+
+```json
+"online": {
+  "enabled": false,
+  "base_url": "https://api.deepseek.com/v1",
+  "model": "deepseek-chat",
+  "api_key": "",
+  "timeout_ms": 60000
+}
+```
+
+> 仓库里的 `assets/localmind.json` 只放空值和默认推理参数。
+> **不要把自己的 key 提交进来**——APK 是可反编译的，写死的 key 等于公开。
+
 ## 版本与产物
 
 | 项 | 值 |
 | --- | --- |
 | 包名 | `app.localmind` |
-| versionName / versionCode | `0.2.1` / `3` |
+| versionName / versionCode | `0.5.3` / `15` |
 | minSdk / targetSdk / compileSdk | 26 / 35 / 35 |
 | ABI | `arm64-v8a`（含 `liblocalmind_llama.so`，8.1 MB） |
 | 签名 | Android Debug（v2 方案） |
@@ -90,7 +111,7 @@ cmake --build build-android -j3 --target llama ggml
 在 ARM64 主机上还需要（写进 `~/.gradle/gradle.properties`，**不要提交**）：
 
 ```properties
-android.aapt2FromMavenOverride=/opt/sdk-tools-arm64/build-tools/aapt2
+android.aapt2FromMavenOverride=/path/to/arm64-build-tools/aapt2
 ```
 
 ## 技术基线

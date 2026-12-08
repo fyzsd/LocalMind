@@ -8,6 +8,13 @@
     "top_p": 0.95,
     "temperature": 0.7
   },
+  "online": {
+    "enabled": false,
+    "base_url": "",
+    "api_key": "",
+    "model": "",
+    "timeout_ms": 60000
+  },
   "ui": {
     "show_reasoning": false
   }

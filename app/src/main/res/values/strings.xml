@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LocalMind</string>
-    <string name="subtitle">本地 AI · 离线推理 v0.2.2</string>
+    <string name="subtitle">本地 AI · 离线+在线 v0.5.3</string>
 
     <string name="choose_model">选择 GGUF 模型文件</string>
     <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件（如 Qwen3-8B-Q4_K_M）。</string>
@@ -9,6 +9,13 @@
     <string name="status_failed">模型加载失败。请确认文件是完整的 GGUF，且不是分片模型的首片以外部分。</string>
     <string name="status_ready">模型已就绪：%1$s\n配置来源：%2$s</string>
 
+    <string name="status_unpacking">正在准备内置模型（首次启动需解包 410 MB，之后秒开）…</string>
+    <string name="log_bundled">[系统] 已加载内置模型：%1$s</string>
+    <string name="online_switch_label">使用在线模型（联网）</string>
+    <string name="online_switch_unconfigured">使用在线模型（未配置接口，当前仅本地）</string>
+    <string name="online_not_configured">未配置在线接口。请在 localmind.json 的 online 段填 base_url / model（可选 api_key）。</string>
+    <string name="mode_switched_online">[已切换到在线模型，联网请求会走你配置的接口]</string>
+    <string name="mode_switched_local">[已切换回本地模型，完全离线]</string>
     <string name="section_chat">对话</string>
     <string name="welcome">LocalMind 已内置 llama.cpp。选择一个 .gguf 模型后即可完全离线对话。\n\n模型的思考过程（CoT）不会显示，这里只出现最终回答。</string>
 
@@ -23,6 +30,22 @@
     <string name="cot_hidden_only">\n[模型只输出了思考内容，已按设置隐藏]</string>
     <string name="err_fmt">\n[错误] %1$s</string>
 
+    <string name="settings_button">在线接口设置（Key）</string>
+    <string name="settings_title">在线接口设置</string>
+    <string name="cfg_base_url">接口地址 base_url</string>
+    <string name="cfg_model">模型名 model</string>
+    <string name="cfg_api_key">API Key</string>
+    <string name="save">保存</string>
+    <string name="settings_saved">已保存，开关已可用</string>
+    <string name="settings_save_failed">保存失败：无法写入配置文件</string>
+    <string name="view_log">查看引擎日志</string>
+    <string name="config_path_line">配置文件：%1$s</string>
+    <string name="log_title">引擎日志（native）</string>
+    <string name="log_copy">复制</string>
+    <string name="log_close">关闭</string>
+    <string name="log_copied">日志已复制</string>
+    <string name="log_empty">暂无日志。加载模型后这里会出现 llama.cpp 的输出。</string>
+    <string name="log_on_failure">[引擎日志尾部]</string>
     <string name="log_select">[系统] 选择模型：%1$s</string>
     <string name="log_copying">[系统] 该文件不支持直接映射，正在复制到应用私有目录…</string>
     <string name="log_ready">[系统] 已加载：%1$s</string>

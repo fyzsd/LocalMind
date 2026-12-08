@@ -1,6 +1,10 @@
 package app.localmind
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -17,6 +21,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.File
 import java.io.FileOutputStream
 
@@ -35,6 +40,10 @@ class MainActivity : Activity() {
     private var keepPfd: ParcelFileDescriptor? = null
 
     private lateinit var config: LlamaConfig
+    private var configPath: String = ""
+    private var onlineMode = false
+    private val cancelOnline = java.util.concurrent.atomic.AtomicBoolean(false)
+    private lateinit var onlineSwitch: android.widget.Switch
 
     private val main = Handler(Looper.getMainLooper())
     private val pickModel = 1001
@@ -42,6 +51,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         config = LlamaConfig.load(this)
+        configPath = LlamaConfig.externalPath(this)?.absolutePath ?: "（不可用）"
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -72,6 +82,26 @@ class MainActivity : Activity() {
             }
         }
         page.addView(chooseButton, matchWrap())
+
+        onlineSwitch = android.widget.Switch(this).apply {
+            setText(
+                if (config.onlineConfigured) R.string.online_switch_label
+                else R.string.online_switch_unconfigured
+            )
+            textSize = 14f
+            setPadding(0, dp(6), 0, dp(6))
+            // 没配置就只能本地，开关置灰，避免用户点了没反应还刷屏
+            isEnabled = config.onlineConfigured
+            setOnCheckedChangeListener { _, checked ->
+                onlineMode = checked
+                Toast.makeText(
+                    this@MainActivity,
+                    if (checked) R.string.mode_switched_online else R.string.mode_switched_local,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+        page.addView(onlineSwitch, matchWrap())
 
         modelStatus = TextView(this).apply {
             text = getString(R.string.model_none)
@@ -114,6 +144,16 @@ class MainActivity : Activity() {
         }
         page.addView(sendButton, matchWrap())
 
+        page.addView(Button(this).apply {
+            text = getString(R.string.settings_button)
+            setOnClickListener { showSettingsDialog() }
+        }, matchWrap())
+
+        page.addView(Button(this).apply {
+            text = getString(R.string.view_log)
+            setOnClickListener { showLogDialog() }
+        }, matchWrap())
+
         page.addView(TextView(this).apply {
             text = getString(R.string.footer)
             textSize = 11f
@@ -124,6 +164,12 @@ class MainActivity : Activity() {
 
         setContentView(page)
         applyInsets(page)
+
+        onlineMode = config.onlineEnabled && config.onlineConfigured
+        if (onlineMode) onlineSwitch.isChecked = true
+
+        // 内置模型优先：装完直接可用，不需要用户再挑文件
+        maybeAutoLoadBundled()
     }
 
     override fun onDestroy() {
@@ -135,6 +181,81 @@ class MainActivity : Activity() {
         keepPfd?.close()
         keepPfd = null
         super.onDestroy()
+    }
+
+    // ---------------- 内置模型 ----------------
+
+    private fun maybeAutoLoadBundled() {
+        // 没有内置模型时（APK 不含 gguf），静默跳过，等用户自己选文件
+        if (!hasBundledModel()) {
+            modelStatus.text = getString(R.string.model_none)
+            return
+        }
+        Thread {
+            val target = File(File(filesDir, "models"), BUNDLED_MODEL)
+            try {
+                if (!target.isFile || target.length() < 1024L * 1024L) {
+                    main.post {
+                        setBusy(true, getString(R.string.status_unpacking))
+                    }
+                    unpackBundled(target)
+                }
+                val info = tryLoad(target.absolutePath)
+                main.post {
+                    if (info != null) {
+                        modelReady = true
+                        modelStatus.text = getString(R.string.status_ready, info, config.source)
+                        appendTranscript("\n\n" + getString(R.string.log_bundled, info))
+                        setBusy(false, null)
+                    } else {
+                        modelStatus.text = getString(R.string.status_failed)
+                        appendTranscript("\n\n" + getString(R.string.log_on_failure) + "\n" + logTail())
+                        setBusy(false, null)
+                    }
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    modelStatus.text = getString(R.string.status_failed)
+                    appendTranscript("\n\n" + getString(R.string.err_fmt, t.message ?: t.toString()))
+                    setBusy(false, null)
+                }
+            }
+        }.start()
+    }
+
+    /**
+     * 把内置模型解包到私有目录。
+     *
+     * 单个 gguf 超过 4 GB 时（ZIP64）打包/安装都可能出问题，所以同时支持分片存放：
+     * assets/models/default.gguf.part1 / .part2 ...，这里按名字顺序拼接。
+     */
+    private fun hasBundledModel(): Boolean {
+        val list = assets.list("models") ?: return false
+        return list.any { it == BUNDLED_MODEL || it.startsWith(BUNDLED_MODEL + ".part") }
+    }
+
+    private fun unpackBundled(target: File) {
+        val dir = "models"
+        val parts = (assets.list(dir) ?: emptyArray())
+            .filter { it.startsWith(BUNDLED_MODEL + ".part") }
+            .sorted()
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, BUNDLED_MODEL + ".tmp")
+        FileOutputStream(tmp).use { out ->
+            if (parts.isNotEmpty()) {
+                for (p in parts) {
+                    assets.open("$dir/$p").use { it.copyTo(out, 1 shl 20) }
+                }
+            } else {
+                assets.open("$dir/$BUNDLED_MODEL").use { it.copyTo(out, 1 shl 20) }
+            }
+        }
+        // 原子替换，避免中途被杀留下半个模型文件
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            tmp.copyTo(target, overwrite = true)
+            tmp.delete()
+        }
     }
 
     // ---------------- 模型加载 ----------------
@@ -186,6 +307,8 @@ class MainActivity : Activity() {
                 if (loaded == null) {
                     modelReady = false
                     modelStatus.text = getString(R.string.status_failed)
+                    appendTranscript("\n\n" + getString(R.string.log_on_failure))
+                    appendTranscript(logTail())
                     setBusy(false, null)
                 } else {
                     modelReady = true
@@ -225,9 +348,16 @@ class MainActivity : Activity() {
             LlamaBridge.nativeCancel(handle)
             return
         }
+        cancelOnline.set(true)
+
         val text = prompt.text.toString().trim()
         if (text.isEmpty()) return
-        if (!modelReady || handle == 0L) {
+        if (onlineMode) {
+            if (!config.onlineConfigured) {
+                appendTranscript("\n\n" + getString(R.string.online_not_configured))
+                return
+            }
+        } else if (!modelReady || handle == 0L) {
             appendTranscript("\n\n" + getString(R.string.need_model_first))
             return
         }
@@ -237,21 +367,23 @@ class MainActivity : Activity() {
 
         generating = true
         sendButton.text = getString(R.string.stop)
+        cancelOnline.set(false)
 
         Thread {
             val filter = ThinkFilter()
             var tokens = 0
             val started = SystemClock.elapsedRealtime()
             try {
-                LlamaBridge.nativeGenerate(
-                    handle, text, config.maxTokens, config.topK, config.topP, config.temperature,
-                    LlamaBridge.TokenSink { piece ->
-                    tokens++
-                    val visible = filter.feed(piece)
-                    if (visible.isNotEmpty()) {
-                        main.post { appendTranscriptInline(visible) }
+                if (onlineMode) {
+                    OnlineClient.stream(config, text, cancelOnline) { piece ->
+                        tokens += emit(filter, piece)
                     }
-                })
+                } else {
+                    LlamaBridge.nativeGenerate(
+                        handle, text, config.maxTokens, config.topK, config.topP, config.temperature,
+                        LlamaBridge.TokenSink { piece -> tokens += emit(filter, piece) }
+                    )
+                }
                 val tail = filter.finish()
                 if (tail.isNotEmpty()) main.post { appendTranscriptInline(tail) }
             } catch (t: Throwable) {
@@ -273,7 +405,119 @@ class MainActivity : Activity() {
         }.start()
     }
 
+    /** 把一段增量文本过 CoT 过滤器后送到界面，返回 token 计数增量。 */
+    private fun emit(filter: ThinkFilter, piece: String): Int {
+        val visible = filter.feed(piece)
+        if (visible.isNotEmpty()) main.post { appendTranscriptInline(visible) }
+        return 1
+    }
+
+    // ---------------- 在线接口设置 ----------------
+
+    private fun showSettingsDialog() {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+
+        fun field(label: String, value: String, hintText: String, password: Boolean = false): EditText {
+            box.addView(TextView(this).apply {
+                text = label
+                textSize = 12f
+                setPadding(0, dp(10), 0, dp(2))
+                setTextColor(0xFF475467.toInt())
+            })
+            val e = EditText(this).apply {
+                setText(value)
+                hint = hintText
+                textSize = 13f
+                if (password) {
+                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                }
+            }
+            box.addView(e)
+            return e
+        }
+
+        val baseUrl = field(getString(R.string.cfg_base_url), config.onlineBaseUrl, "https://api.deepseek.com/v1")
+        val model = field(getString(R.string.cfg_model), config.onlineModel, "deepseek-chat")
+        val key = field(getString(R.string.cfg_api_key), config.onlineApiKey, "sk-...", password = true)
+
+        AlertDialog.Builder(this)
+            .setTitle(R.string.settings_title)
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton(R.string.save) { _, _ ->
+                val updated = config.copy(
+                    onlineBaseUrl = baseUrl.text.toString().trim(),
+                    onlineModel = model.text.toString().trim(),
+                    onlineApiKey = key.text.toString().trim(),
+                    onlineEnabled = true,
+                )
+                val ok = LlamaConfig.save(this, updated)
+                config = LlamaConfig.load(this)
+                refreshOnlineSwitch()
+                Toast.makeText(
+                    this,
+                    if (ok) R.string.settings_saved else R.string.settings_save_failed,
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
+    /** 配置变化后刷新开关状态（不触发 Toast） */
+    private fun refreshOnlineSwitch() {
+        onlineSwitch.setOnCheckedChangeListener(null)
+        val configured = config.onlineConfigured
+        onlineSwitch.isEnabled = configured
+        onlineSwitch.setText(
+            if (configured) R.string.online_switch_label else R.string.online_switch_unconfigured
+        )
+        onlineMode = configured && config.onlineEnabled
+        onlineSwitch.isChecked = onlineMode
+        onlineSwitch.setOnCheckedChangeListener { _, checked ->
+            onlineMode = checked
+            Toast.makeText(
+                this,
+                if (checked) R.string.mode_switched_online else R.string.mode_switched_local,
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    // ---------------- 日志 ----------------
+
+    private fun showLogDialog() {
+        val nativeLog = LlamaBridge.nativeDumpLog().ifEmpty { getString(R.string.log_empty) }
+        val text = getString(R.string.config_path_line, configPath) + "\n\n" + nativeLog
+        val body = TextView(this).apply {
+            this.text = text
+            textSize = 11f
+            setPadding(dp(12), dp(12), dp(12), dp(12))
+            setTextIsSelectable(true)
+            typeface = android.graphics.Typeface.MONOSPACE
+        }
+        val scroll = ScrollView(this).apply { addView(body) }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.log_title)
+            .setView(scroll)
+            .setPositiveButton(R.string.log_copy) { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("LocalMind log", text))
+                Toast.makeText(this, R.string.log_copied, Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
     // ---------------- 界面小工具 ----------------
+
+    private fun logTail(maxLines: Int = 12): String {
+        val lines = LlamaBridge.nativeDumpLog().trim().lines()
+        return lines.takeLast(maxLines).joinToString("\n")
+    }
 
     private fun setBusy(busy: Boolean, status: String?) {
         chooseButton.isEnabled = !busy
@@ -332,6 +576,10 @@ class MainActivity : Activity() {
             )
             insets
         }
+    }
+
+    private companion object {
+        const val BUNDLED_MODEL = "default.gguf"
     }
 
     private fun resolveThreads(): Int {

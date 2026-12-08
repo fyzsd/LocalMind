@@ -7,12 +7,19 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+.kotlin/
 
 # 密钥与凭据：绝不入库
 *.jks
 *.keystore
 keystore.properties
 signing.properties
+
+# 模型与密钥：绝不入库
+*.gguf
+*.key
+deepseek.key
+models/
 
 # 系统垃圾
 .DS_Store

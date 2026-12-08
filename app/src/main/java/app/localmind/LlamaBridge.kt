@@ -38,6 +38,12 @@ object LlamaBridge {
     /** 请求中止当前生成（异步生效）。 */
     external fun nativeCancel(handle: Long)
 
+    /** 取 native 侧日志（llama.cpp / ggml 的输出）。 */
+    external fun nativeDumpLog(): String
+
+    /** 清空 native 日志缓冲。 */
+    external fun nativeClearLog()
+
     /** 释放模型与 native 资源。 */
     external fun nativeFree(handle: Long)
 }

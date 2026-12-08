@@ -18,7 +18,15 @@ data class LlamaConfig(
     val temperature: Float,
     val showReasoning: Boolean,
     val source: String,
+    // ---- 在线通道（可选，默认关闭）----
+    val onlineEnabled: Boolean = false,
+    val onlineBaseUrl: String = "",
+    val onlineApiKey: String = "",
+    val onlineModel: String = "",
+    val onlineTimeoutMs: Int = 60_000,
 ) {
+    val onlineConfigured: Boolean
+        get() = onlineBaseUrl.isNotBlank() && onlineModel.isNotBlank()
     companion object {
         private const val ASSET_NAME = "localmind.json"
         private const val OVERRIDE_NAME = "localmind.json"
@@ -34,21 +42,74 @@ data class LlamaConfig(
             source = "内置默认值",
         )
 
+        /** 用户可见、可直接编辑的配置文件路径（Android/data 下，无需任何权限）。 */
+        fun externalPath(context: Context): java.io.File? =
+            context.getExternalFilesDir(null)?.let { java.io.File(it, OVERRIDE_NAME) }
+
         fun load(context: Context): LlamaConfig {
-            val override = java.io.File(context.filesDir, OVERRIDE_NAME)
-            if (override.isFile) {
-                runCatching { return parse(override.readText(), "应用私有目录") }
+            // 内置 assets 是基线（APK 里烧好的默认配置）
+            val base = runCatching {
+                context.assets.open(ASSET_NAME).bufferedReader().use { parse(it.readText(), "内置 assets") }
+            }.getOrDefault(DEFAULT)
+
+            // 用户可见的外部文件只覆盖它自己写了的字段
+            val external = externalPath(context)
+            if (external != null && external.isFile) {
+                val parsed = runCatching {
+                    parse(external.readText(), external.absolutePath, base)
+                }.getOrNull()
+
+                if (parsed != null) {
+                    // 旧版本（0.4.x）留下的空 online 段会把内置配置顶掉：
+                    // 外部没配接口、但 APK 里配好了 → 以内置为准，并顺手把文件补齐。
+                    if (!parsed.onlineConfigured && base.onlineConfigured) {
+                        runCatching { external.writeText(toJson(base)) }
+                        return base
+                    }
+                    return parsed
+                }
             }
-            context.assets.open(ASSET_NAME).bufferedReader().use { reader ->
-                return parse(reader.readText(), "内置 assets")
-            }
+            return base
         }
 
-        private fun parse(json: String, source: String): LlamaConfig {
+        /** 把当前配置写回用户可见的位置。 */
+        fun save(context: Context, cfg: LlamaConfig): Boolean {
+            val target = externalPath(context) ?: return false
+            return runCatching {
+                target.parentFile?.mkdirs()
+                target.writeText(toJson(cfg))
+                true
+            }.getOrDefault(false)
+        }
+
+        private fun toJson(cfg: LlamaConfig): String {
+            val json = JSONObject().apply {
+                put("schema", 1)
+                put("inference", JSONObject().apply {
+                    put("n_ctx", cfg.nCtx)
+                    put("max_tokens", cfg.maxTokens)
+                    put("threads", cfg.threads)
+                    put("top_k", cfg.topK)
+                    put("top_p", cfg.topP.toDouble())
+                    put("temperature", cfg.temperature.toDouble())
+                })
+                put("online", JSONObject().apply {
+                    put("enabled", cfg.onlineEnabled)
+                    put("base_url", cfg.onlineBaseUrl)
+                    put("api_key", cfg.onlineApiKey)
+                    put("model", cfg.onlineModel)
+                    put("timeout_ms", cfg.onlineTimeoutMs)
+                })
+                put("ui", JSONObject().put("show_reasoning", cfg.showReasoning))
+            }
+            return json.toString(2)
+        }
+
+        private fun parse(json: String, source: String, base: LlamaConfig = DEFAULT): LlamaConfig {
             val root = JSONObject(json)
             val inf = root.optJSONObject("inference")
             val ui = root.optJSONObject("ui")
-            val base = DEFAULT
+            val online = root.optJSONObject("online")
             return LlamaConfig(
                 nCtx = inf?.optInt("n_ctx", base.nCtx) ?: base.nCtx,
                 maxTokens = inf?.optInt("max_tokens", base.maxTokens) ?: base.maxTokens,
@@ -59,6 +120,11 @@ data class LlamaConfig(
                     ?: base.temperature.toDouble()).toFloat(),
                 showReasoning = ui?.optBoolean("show_reasoning", base.showReasoning) ?: base.showReasoning,
                 source = source,
+                onlineEnabled = online?.optBoolean("enabled", false) ?: false,
+                onlineBaseUrl = online?.optString("base_url", "").orEmpty(),
+                onlineApiKey = online?.optString("api_key", "").orEmpty(),
+                onlineModel = online?.optString("model", "").orEmpty(),
+                onlineTimeoutMs = online?.optInt("timeout_ms", 60_000) ?: 60_000,
             )
         }
     }

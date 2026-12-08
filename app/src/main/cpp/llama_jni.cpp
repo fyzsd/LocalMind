@@ -46,6 +46,16 @@ Java_app_localmind_LlamaBridge_nativeModelInfo(JNIEnv * env, jobject /*thiz*/, j
     return env->NewStringUTF(lmcore::info(as_session(handle)).c_str());
 }
 
+JNIEXPORT jstring JNICALL
+Java_app_localmind_LlamaBridge_nativeDumpLog(JNIEnv * env, jobject /*thiz*/) {
+    return env->NewStringUTF(lmcore::dump_log().c_str());
+}
+
+JNIEXPORT void JNICALL
+Java_app_localmind_LlamaBridge_nativeClearLog(JNIEnv * /*env*/, jobject /*thiz*/) {
+    lmcore::clear_log();
+}
+
 JNIEXPORT void JNICALL
 Java_app_localmind_LlamaBridge_nativeCancel(JNIEnv * /*env*/, jobject /*thiz*/, jlong handle) {
     lmcore::cancel(as_session(handle));

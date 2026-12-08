@@ -35,7 +35,8 @@ int main(int argc, char ** argv) {
         fflush(stdout);
     });
 
-    printf("\n---\nOK=%d pieces=%d bytes=%zu\n", (int) ok, pieces, out.size());
+    printf("\n---\nOK=%d pieces=%d bytes=%zu\n\n=== native log (tail) ===\n%s\n", (int) ok,
+           pieces, out.size(), lmcore::dump_log().c_str());
     lmcore::release(s);
     return ok ? 0 : 3;
 }
