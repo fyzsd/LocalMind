@@ -25,13 +25,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install NDK and SDK packages
+      - name: Verify Android SDK and install NDK if missing
         run: |
-          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          set -euo pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          ls "$ANDROID_HOME" || true
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
+          if [ ! -d "$NDK_DIR" ]; then
+            sdkmanager --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          test -d "$NDK_DIR" || { echo "NDK 安装失败"; exit 1; }
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
 
       - name: Cache llama.cpp
         uses: actions/cache@v4
