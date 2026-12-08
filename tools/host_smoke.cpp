@@ -20,9 +20,15 @@ int main(int argc, char ** argv) {
     printf("INFO: %s\n", lmcore::info(s).c_str());
     fflush(stdout);
 
+    lmcore::GenParams params;
+    params.max_tokens = 256;
+    params.top_k = 40;
+    params.top_p = 0.95f;
+    params.temperature = 0.7f;
+
     std::string out;
     int pieces = 0;
-    const bool ok = lmcore::generate(s, argv[2], 256, [&](const std::string & p) {
+    const bool ok = lmcore::generate(s, argv[2], params, [&](const std::string & p) {
         out += p;
         pieces++;
         printf("%s", p.c_str());

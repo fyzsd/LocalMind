@@ -58,7 +58,8 @@ Java_app_localmind_LlamaBridge_nativeFree(JNIEnv * /*env*/, jobject /*thiz*/, jl
 
 JNIEXPORT void JNICALL
 Java_app_localmind_LlamaBridge_nativeGenerate(JNIEnv * env, jobject /*thiz*/, jlong handle,
-                                              jstring jprompt, jint max_tokens, jobject sink) {
+                                              jstring jprompt, jint max_tokens, jint top_k,
+                                              jfloat top_p, jfloat temperature, jobject sink) {
     auto * s = as_session(handle);
     if (!s) return;
 
@@ -71,7 +72,12 @@ Java_app_localmind_LlamaBridge_nativeGenerate(JNIEnv * env, jobject /*thiz*/, jl
     }
 
     const std::string text = to_std(env, jprompt);
-    lmcore::generate(s, text, max_tokens, [&](const std::string & piece) {
+    lmcore::GenParams params;
+    params.max_tokens = max_tokens;
+    params.top_k = top_k;
+    params.top_p = top_p;
+    params.temperature = temperature;
+    lmcore::generate(s, text, params, [&](const std::string & piece) {
         jstring js = env->NewStringUTF(piece.c_str());
         env->CallVoidMethod(sink, on_token, js);
         env->DeleteLocalRef(js);

@@ -20,6 +20,14 @@ struct Session {
 
 using TokenCb = std::function<void(const std::string &)>;
 
+// 采样与生成长度参数，由 Java 侧的配置决定，避免把参数硬编码在 native 里。
+struct GenParams {
+    int max_tokens = 512;
+    int top_k = 40;
+    float top_p = 0.95f;
+    float temperature = 0.7f;
+};
+
 // 加载模型；失败返回 nullptr。
 Session * load(const std::string & path, int n_ctx, int n_threads);
 
@@ -32,7 +40,8 @@ void release(Session * s);
 
 // 同步生成。on_token 只会收到完整的 UTF-8 字符串（多字节字符不会被打断）。
 // 返回 false 表示中途失败或被取消。
-bool generate(Session * s, const std::string & user_text, int max_tokens, const TokenCb & on_token);
+bool generate(Session * s, const std::string & user_text, const GenParams & params,
+              const TokenCb & on_token);
 
 // 一个汉字可能被切成两个 token，这里只在凑齐完整字符后才回调。
 size_t utf8_complete_prefix(const std::string & s);

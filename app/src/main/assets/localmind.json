@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "inference": {
+    "n_ctx": 2048,
+    "max_tokens": 512,
+    "threads": 0,
+    "top_k": 40,
+    "top_p": 0.95,
+    "temperature": 0.7
+  },
+  "ui": {
+    "show_reasoning": false
+  }
+}

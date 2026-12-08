@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LocalMind</string>
-    <string name="subtitle">本地 AI · 离线推理 v0.2.1</string>
+    <string name="subtitle">本地 AI · 离线推理 v0.2.2</string>
 
     <string name="choose_model">选择 GGUF 模型文件</string>
     <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件（如 Qwen3-8B-Q4_K_M）。</string>
     <string name="status_loading">正在加载模型…（8B 模型首次加载需要十几秒到一分钟，请勿退出）</string>
     <string name="status_failed">模型加载失败。请确认文件是完整的 GGUF，且不是分片模型的首片以外部分。</string>
-    <string name="status_ready">模型已就绪：%1$s</string>
+    <string name="status_ready">模型已就绪：%1$s\n配置来源：%2$s</string>
 
     <string name="section_chat">对话</string>
     <string name="welcome">LocalMind 已内置 llama.cpp。选择一个 .gguf 模型后即可完全离线对话。\n\n模型的思考过程（CoT）不会显示，这里只出现最终回答。</string>

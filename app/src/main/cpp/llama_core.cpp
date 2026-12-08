@@ -102,7 +102,7 @@ void release(Session * s) {
     llama_backend_free();
 }
 
-bool generate(Session * s, const std::string & user_text, int max_tokens,
+bool generate(Session * s, const std::string & user_text, const GenParams & params,
               const TokenCb & on_token) {
     if (!s || !s->model) return false;
 
@@ -158,9 +158,9 @@ bool generate(Session * s, const std::string & user_text, int max_tokens,
     llama_sampler_chain_params sp = llama_sampler_chain_default_params();
     sp.no_perf = true;
     llama_sampler * smpl = llama_sampler_chain_init(sp);
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(40));
-    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(0.95f, 1));
-    llama_sampler_chain_add(smpl, llama_sampler_init_temp(0.7f));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_k(params.top_k));
+    llama_sampler_chain_add(smpl, llama_sampler_init_top_p(params.top_p, 1));
+    llama_sampler_chain_add(smpl, llama_sampler_init_temp(params.temperature));
     llama_sampler_chain_add(smpl, llama_sampler_init_dist((uint32_t) time(nullptr)));
 
     // ---- 提示词分块喂入 ----
@@ -185,7 +185,7 @@ bool generate(Session * s, const std::string & user_text, int max_tokens,
     if (!failed) {
         std::vector<char> piece(512);
         std::string pending;
-        for (int i = 0; i < max_tokens; i++) {
+        for (int i = 0; i < params.max_tokens; i++) {
             if (s->cancel.load()) break;
             if (n_past >= s->n_ctx - 1) break;
 

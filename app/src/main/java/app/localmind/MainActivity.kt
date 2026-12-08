@@ -34,11 +34,14 @@ class MainActivity : Activity() {
     private var generating = false
     private var keepPfd: ParcelFileDescriptor? = null
 
+    private lateinit var config: LlamaConfig
+
     private val main = Handler(Looper.getMainLooper())
     private val pickModel = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        config = LlamaConfig.load(this)
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -186,7 +189,7 @@ class MainActivity : Activity() {
                     setBusy(false, null)
                 } else {
                     modelReady = true
-                    modelStatus.text = getString(R.string.status_ready, loaded)
+                    modelStatus.text = getString(R.string.status_ready, loaded, config.source)
                     appendTranscript("\n" + getString(R.string.log_ready, loaded))
                     setBusy(false, null)
                 }
@@ -196,7 +199,7 @@ class MainActivity : Activity() {
 
     /** 返回模型信息字符串；失败返回 null。 */
     private fun tryLoad(path: String): String? {
-        val h = LlamaBridge.nativeLoadModel(path, N_CTX, inferThreads())
+        val h = LlamaBridge.nativeLoadModel(path, config.nCtx, resolveThreads())
         if (h == 0L) return null
         synchronized(this) {
             if (handle != 0L) LlamaBridge.nativeFree(handle)
@@ -240,7 +243,9 @@ class MainActivity : Activity() {
             var tokens = 0
             val started = SystemClock.elapsedRealtime()
             try {
-                LlamaBridge.nativeGenerate(handle, text, MAX_TOKENS, LlamaBridge.TokenSink { piece ->
+                LlamaBridge.nativeGenerate(
+                    handle, text, config.maxTokens, config.topK, config.topP, config.temperature,
+                    LlamaBridge.TokenSink { piece ->
                     tokens++
                     val visible = filter.feed(piece)
                     if (visible.isNotEmpty()) {
@@ -329,7 +334,8 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun inferThreads(): Int {
+    private fun resolveThreads(): Int {
+        if (config.threads > 0) return config.threads
         val cores = Runtime.getRuntime().availableProcessors()
         return cores.coerceIn(2, 6)
     }
@@ -341,8 +347,5 @@ class MainActivity : Activity() {
         ViewGroup.LayoutParams.WRAP_CONTENT
     )
 
-    private companion object {
-        const val N_CTX = 2048
-        const val MAX_TOKENS = 512
-    }
+
 }

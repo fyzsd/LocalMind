@@ -25,7 +25,15 @@ object LlamaBridge {
     external fun nativeModelInfo(handle: Long): String
 
     /** 同步生成；必须在后台线程调用，结束后才返回。 */
-    external fun nativeGenerate(handle: Long, prompt: String, maxTokens: Int, sink: TokenSink)
+    external fun nativeGenerate(
+        handle: Long,
+        prompt: String,
+        maxTokens: Int,
+        topK: Int,
+        topP: Float,
+        temperature: Float,
+        sink: TokenSink,
+    )
 
     /** 请求中止当前生成（异步生效）。 */
     external fun nativeCancel(handle: Long)
