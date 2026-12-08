@@ -126,3 +126,10 @@ android.aapt2FromMavenOverride=/path/to/arm64-build-tools/aapt2
 2. ~~接入 llama.cpp 并跑通一次生成~~ 代码完成，**真机验证待做**
 3. 多轮上下文、模型管理、CoT 折叠查看
 4. 性能调优：`-t` 扫描、KV cache q8_0、可选 GPU 后端
+
+## License
+
+MIT License，见 [LICENSE](LICENSE)。
+
+第三方组件：llama.cpp 及其 ggml 后端为 MIT License（Copyright (c) 2023-2024 The ggml authors）。
+本项目以静态库方式链接它，发布时请一并遵守其许可。
