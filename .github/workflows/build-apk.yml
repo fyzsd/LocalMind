@@ -8,6 +8,10 @@ on:
 permissions:
   contents: read
 
+env:
+  LLAMA_CPP_COMMIT: 4e79b86168a054ee3ad936cb805eda25bd72cb5b
+  ANDROID_API: 26
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -21,13 +25,61 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and SDK packages
+        run: |
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Cache llama.cpp
+        uses: actions/cache@v4
         with:
-          gradle-version: "8.9"
+          path: |
+            llama.cpp
+            llama.cpp/build-android
+          key: llama-${{ env.LLAMA_CPP_COMMIT }}-android
+
+      - name: Fetch llama.cpp (pinned commit)
+        run: |
+          if [ ! -d llama.cpp/.git ]; then
+            rm -rf llama.cpp
+            git clone https://github.com/ggml-org/llama.cpp.git llama.cpp
+          fi
+          cd llama.cpp
+          git fetch --depth 1 origin "$LLAMA_CPP_COMMIT"
+          git checkout -q "$LLAMA_CPP_COMMIT"
+
+      - name: Build llama.cpp static libs for arm64-v8a
+        run: |
+          cmake -S llama.cpp -B llama.cpp/build-android -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-${ANDROID_API} \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DGGML_OPENMP=OFF \
+            -DGGML_NATIVE=OFF \
+            -DGGML_LLAMAFILE=OFF \
+            -DGGML_CPU_ARM_ARCH="armv8.2-a+dotprod+i8mm" \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_CURL=OFF \
+            -DBUILD_SHARED_LIBS=OFF
+          cmake --build llama.cpp/build-android -j"$(nproc)" --target llama ggml
+
+      - name: Build JNI library
+        env:
+          LLAMA_CPP_DIR: llama.cpp
+        run: ./scripts/build-native-ndk.sh
+
+      - name: Unit tests and lint
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug
 
       - name: Build debug APK
-        run: gradle --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleDebug
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
