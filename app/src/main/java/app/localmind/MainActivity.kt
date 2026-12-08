@@ -391,15 +391,16 @@ class MainActivity : AppCompatActivity() {
             setTextColor(0xFF475467.toInt())
         }
 
-        fun field(value: String, hint: String, password: Boolean = false): EditText {
+        fun field(value: String, hint: String): EditText {
             val e = EditText(this).apply {
                 setText(value)
                 this.hint = hint
                 textSize = 13f
-                if (password) {
-                    inputType = android.text.InputType.TYPE_CLASS_TEXT or
-                        android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
-                }
+                // 普通文本输入：不触发系统"安全键盘"，允许长按粘贴
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+                isSingleLine = true
             }
             box.addView(e)
             return e
@@ -410,7 +411,25 @@ class MainActivity : AppCompatActivity() {
         box.addView(label(getString(R.string.cfg_model)))
         val model = field(config.onlineModel, "deepseek-chat")
         box.addView(label(getString(R.string.cfg_api_key)))
-        val key = field(config.onlineApiKey, "sk-...", password = true)
+        val key = field(config.onlineApiKey, "sk-...")
+        // 一个「粘贴」按钮，省得在框里长按找粘贴菜单
+        box.addView(android.widget.Button(this).apply {
+            text = getString(R.string.paste_from_clipboard)
+            textSize = 12f
+            setOnClickListener {
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                val clip = cm.primaryClip
+                val text = if (clip != null && clip.itemCount > 0) {
+                    clip.getItemAt(0).coerceToText(this@MainActivity).toString().trim()
+                } else ""
+                if (text.isEmpty()) {
+                    Toast.makeText(this@MainActivity, R.string.clipboard_empty, Toast.LENGTH_SHORT).show()
+                } else {
+                    key.setText(text)
+                    key.setSelection(text.length)
+                }
+            }
+        })
 
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
