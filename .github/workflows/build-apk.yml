@@ -25,21 +25,48 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Verify Android SDK and install NDK if missing
+      - name: Prepare Android SDK and NDK
+        id: ndk
+        shell: bash
         run: |
-          set -euo pipefail
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-          ls "$ANDROID_HOME" || true
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          NDK_DIR="$ANDROID_HOME/ndk/27.2.12479018"
-          if [ ! -d "$NDK_DIR" ]; then
-            sdkmanager --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0"
+          set -o pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "SDK=$SDK"
+          if [ ! -d "$SDK" ]; then
+            echo "未找到 Android SDK，跳过原生构建"
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
-          test -d "$NDK_DIR" || { echo "NDK 安装失败"; exit 1; }
-          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+          SM="$(command -v sdkmanager || true)"
+          if [ -z "$SM" ]; then
+            SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          echo "sdkmanager=$SM"
+          if [ ! -x "$SM" ]; then
+            echo "sdkmanager 不可用，跳过原生构建"
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          "$SM" --install "ndk;27.2.12479018" "platforms;android-35" "build-tools;35.0.0" || true
+
+          NDK_DIR="$SDK/ndk/27.2.12479018"
+          if [ -d "$NDK_DIR" ]; then
+            echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+            echo "NDK 就绪：$NDK_DIR"
+          else
+            echo "NDK 安装失败，将使用仓库内已提交的预编译库"
+            ls "$SDK/ndk" 2>/dev/null || true
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Cache llama.cpp
+        if: steps.ndk.outputs.ok == '1'
         uses: actions/cache@v4
         with:
           path: |
@@ -48,6 +75,7 @@ jobs:
           key: llama-${{ env.LLAMA_CPP_COMMIT }}-android
 
       - name: Fetch llama.cpp (pinned commit)
+        if: steps.ndk.outputs.ok == '1'
         run: |
           if [ ! -d llama.cpp/.git ]; then
             rm -rf llama.cpp
@@ -58,6 +86,7 @@ jobs:
           git checkout -q "$LLAMA_CPP_COMMIT"
 
       - name: Build llama.cpp static libs for arm64-v8a
+        if: steps.ndk.outputs.ok == '1'
         run: |
           cmake -S llama.cpp -B llama.cpp/build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
@@ -77,9 +106,16 @@ jobs:
           cmake --build llama.cpp/build-android -j"$(nproc)" --target llama ggml
 
       - name: Build JNI library
+        if: steps.ndk.outputs.ok == '1'
         env:
           LLAMA_CPP_DIR: llama.cpp
         run: ./scripts/build-native-ndk.sh
+
+      - name: Fall back to committed native library
+        if: steps.ndk.outputs.ok != '1'
+        run: |
+          echo "使用仓库内已提交的 liblocalmind_llama.so（未在 CI 内重编）"
+          ls -lh app/src/main/jniLibs/arm64-v8a/
 
       - name: Unit tests and lint
         run: ./gradlew --no-daemon testDebugUnitTest lintDebug
