@@ -11,8 +11,8 @@ android {
         applicationId = "app.localmind"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "0.5.3"
+        versionCode = 16
+        versionName = "0.6.0"
 
         resourceConfigurations += listOf("zh", "en")
 
@@ -44,6 +44,10 @@ android {
         jvmTarget = "17"
     }
 
+    buildFeatures {
+        viewBinding = true
+    }
+
     // native 库不在 Gradle 里编译（ARM64 主机没有可用的 NDK clang / ninja），
     // 由 scripts/build-native.sh 预编译后放进 src/main/jniLibs/。
     // .gguf 已经是压缩过的量化权重，再压一遍只会让解压变慢
@@ -64,5 +68,12 @@ android {
 }
 
 dependencies {
+    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("com.google.android.material:material:1.12.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+
     testImplementation("junit:junit:4.13.2")
 }

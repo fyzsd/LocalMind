@@ -1,326 +1,241 @@
 package app.localmind
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.view.Gravity
-import android.view.ViewGroup
-import android.view.WindowInsets
-import android.widget.Button
+import android.view.View
+import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import app.localmind.databinding.ActivityMainBinding
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicBoolean
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
-    private lateinit var modelStatus: TextView
-    private lateinit var transcript: TextView
-    private lateinit var prompt: EditText
-    private lateinit var sendButton: Button
-    private lateinit var chooseButton: Button
-    private lateinit var scroll: ScrollView
+    private lateinit var b: ActivityMainBinding
+    private lateinit var adapter: ChatAdapter
+    private val messages = mutableListOf<Message>()
+
+    private lateinit var config: LlamaConfig
+    private var configPath: String = ""
 
     private var handle = 0L
     private var modelReady = false
     private var generating = false
+    private var onlineMode = false
+    private var nextId = 1L
+
+    private var attachment: Attachment? = null
+    private var pendingPicker: Pending = Pending.NONE
     private var keepPfd: ParcelFileDescriptor? = null
 
-    private lateinit var config: LlamaConfig
-    private var configPath: String = ""
-    private var onlineMode = false
-    private val cancelOnline = java.util.concurrent.atomic.AtomicBoolean(false)
-    private lateinit var onlineSwitch: android.widget.Switch
-
+    private val cancelOnline = AtomicBoolean(false)
     private val main = Handler(Looper.getMainLooper())
-    private val pickModel = 1001
+
+    private enum class Pending { NONE, MODEL, FILE }
+
+    private data class Attachment(val name: String, val content: String)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        b = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(b.root)
+
         config = LlamaConfig.load(this)
         configPath = LlamaConfig.externalPath(this)?.absolutePath ?: "（不可用）"
-
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(0xFFF7F8FA.toInt())
-        }
-
-        page.addView(TextView(this).apply {
-            text = getString(R.string.app_name)
-            textSize = 28f
-            setTextColor(0xFF172033.toInt())
-        })
-
-        page.addView(TextView(this).apply {
-            text = getString(R.string.subtitle)
-            textSize = 14f
-            setPadding(0, dp(4), 0, dp(16))
-            setTextColor(0xFF667085.toInt())
-        })
-
-        chooseButton = Button(this).apply {
-            text = getString(R.string.choose_model)
-            setOnClickListener {
-                val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "*/*"
-                }
-                startActivityForResult(intent, pickModel)
-            }
-        }
-        page.addView(chooseButton, matchWrap())
-
-        onlineSwitch = android.widget.Switch(this).apply {
-            setText(
-                if (config.onlineConfigured) R.string.online_switch_label
-                else R.string.online_switch_unconfigured
-            )
-            textSize = 14f
-            setPadding(0, dp(6), 0, dp(6))
-            // 没配置就只能本地，开关置灰，避免用户点了没反应还刷屏
-            isEnabled = config.onlineConfigured
-            setOnCheckedChangeListener { _, checked ->
-                onlineMode = checked
-                Toast.makeText(
-                    this@MainActivity,
-                    if (checked) R.string.mode_switched_online else R.string.mode_switched_local,
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-        page.addView(onlineSwitch, matchWrap())
-
-        modelStatus = TextView(this).apply {
-            text = getString(R.string.model_none)
-            textSize = 13f
-            setPadding(0, dp(10), 0, dp(14))
-            setTextColor(0xFF475467.toInt())
-        }
-        page.addView(modelStatus)
-
-        page.addView(TextView(this).apply {
-            text = getString(R.string.section_chat)
-            textSize = 18f
-            setTextColor(0xFF172033.toInt())
-            setPadding(0, dp(6), 0, dp(8))
-        })
-
-        scroll = ScrollView(this)
-        transcript = TextView(this).apply {
-            text = getString(R.string.welcome)
-            textSize = 15f
-            setTextColor(0xFF344054.toInt())
-            setPadding(dp(16), dp(16), dp(16), dp(16))
-            setBackgroundColor(0xFFFFFFFF.toInt())
-        }
-        scroll.addView(transcript)
-        page.addView(scroll, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
-        ))
-
-        prompt = EditText(this).apply {
-            hint = getString(R.string.prompt_hint)
-            textSize = 15f
-        }
-        page.addView(prompt, matchWrap())
-
-        sendButton = Button(this).apply {
-            text = getString(R.string.send)
-            isEnabled = false
-            setOnClickListener { onSendClicked() }
-        }
-        page.addView(sendButton, matchWrap())
-
-        page.addView(Button(this).apply {
-            text = getString(R.string.settings_button)
-            setOnClickListener { showSettingsDialog() }
-        }, matchWrap())
-
-        page.addView(Button(this).apply {
-            text = getString(R.string.view_log)
-            setOnClickListener { showLogDialog() }
-        }, matchWrap())
-
-        page.addView(TextView(this).apply {
-            text = getString(R.string.footer)
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setTextColor(0xFF667085.toInt())
-            setPadding(0, dp(14), 0, 0)
-        })
-
-        setContentView(page)
-        applyInsets(page)
-
         onlineMode = config.onlineEnabled && config.onlineConfigured
-        if (onlineMode) onlineSwitch.isChecked = true
 
-        // 内置模型优先：装完直接可用，不需要用户再挑文件
-        maybeAutoLoadBundled()
+        setupUi()
     }
 
-    override fun onDestroy() {
-        if (handle != 0L) {
-            LlamaBridge.nativeCancel(handle)
-            LlamaBridge.nativeFree(handle)
-            handle = 0L
+    // ---------------- 界面装配 ----------------
+
+    private fun setupUi() {
+        adapter = ChatAdapter(messages)
+        b.messages.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
+        b.messages.adapter = adapter
+
+        b.toolbar.subtitle = if (onlineMode) {
+            getString(R.string.mode_online, config.onlineModel)
+        } else {
+            getString(R.string.status_idle_short)
         }
-        keepPfd?.close()
-        keepPfd = null
-        super.onDestroy()
+
+        b.toolbar.setOnMenuItemClickListener { item ->
+            when (item.itemId) {
+                R.id.action_model -> { pickModel(); true }
+                R.id.action_online -> { toggleOnline(); true }
+                R.id.action_online_settings -> { showSettingsDialog(); true }
+                R.id.action_log -> { showLogDialog(); true }
+                R.id.action_clear -> { clearChat(); true }
+                else -> false
+            }
+        }
+
+        b.send.setOnClickListener { onSendClicked() }
+        b.attach.setOnClickListener { pickFile() }
+
+        ViewCompat.setOnApplyWindowInsetsListener(b.root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            // 键盘弹出时输入栏要跟着上移，否则会被遮住
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            insets
+        }
+
+        addSystem(getString(R.string.welcome_msg))
     }
 
-    // ---------------- 内置模型 ----------------
+    // ---------------- 消息列表 ----------------
 
-    private fun maybeAutoLoadBundled() {
-        // 没有内置模型时（APK 不含 gguf），静默跳过，等用户自己选文件
-        if (!hasBundledModel()) {
-            modelStatus.text = getString(R.string.model_none)
+    private fun addMessage(role: Message.Role, text: String): Int {
+        messages.add(Message(nextId++, role, text))
+        adapter.notifyItemInserted(messages.size - 1)
+        scrollToBottom()
+        return messages.size - 1
+    }
+
+    private fun addSystem(text: String): Int = addMessage(Message.Role.SYSTEM, text)
+
+    private fun scrollToBottom() {
+        b.messages.post { b.messages.smoothScrollToPosition((messages.size - 1).coerceAtLeast(0)) }
+    }
+
+    private fun clearChat() {
+        val removed = messages.size
+        messages.clear()
+        if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
+        addSystem(getString(R.string.welcome_msg))
+    }
+
+    // ---------------- 选文件 ----------------
+
+    private fun pickModel() {
+        pendingPicker = Pending.MODEL
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            },
+            REQ_PICK
+        )
+    }
+
+    private fun pickFile() {
+        pendingPicker = Pending.FILE
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+            },
+            REQ_PICK
+        )
+    }
+
+    @Deprecated("兼容旧 API，避免引入 androidx activity-result 依赖")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_PICK || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        when (pendingPicker) {
+            Pending.MODEL -> loadModel(uri)
+            Pending.FILE -> attachFile(uri)
+            Pending.NONE -> Unit
+        }
+        pendingPicker = Pending.NONE
+    }
+
+    private fun attachFile(uri: Uri) {
+        val name = queryName(uri)
+        val text = runCatching { readTextLimited(uri, MAX_ATTACH_CHARS) }.getOrNull()
+        if (text.isNullOrBlank()) {
+            addSystem(getString(R.string.attach_unsupported))
             return
         }
-        Thread {
-            val target = File(File(filesDir, "models"), BUNDLED_MODEL)
-            try {
-                if (!target.isFile || target.length() < 1024L * 1024L) {
-                    main.post {
-                        setBusy(true, getString(R.string.status_unpacking))
-                    }
-                    unpackBundled(target)
-                }
-                val info = tryLoad(target.absolutePath)
-                main.post {
-                    if (info != null) {
-                        modelReady = true
-                        modelStatus.text = getString(R.string.status_ready, info, config.source)
-                        appendTranscript("\n\n" + getString(R.string.log_bundled, info))
-                        setBusy(false, null)
-                    } else {
-                        modelStatus.text = getString(R.string.status_failed)
-                        appendTranscript("\n\n" + getString(R.string.log_on_failure) + "\n" + logTail())
-                        setBusy(false, null)
-                    }
-                }
-            } catch (t: Throwable) {
-                main.post {
-                    modelStatus.text = getString(R.string.status_failed)
-                    appendTranscript("\n\n" + getString(R.string.err_fmt, t.message ?: t.toString()))
-                    setBusy(false, null)
-                }
-            }
-        }.start()
+        attachment = Attachment(name, text)
+        addSystem(getString(R.string.attach_added, name, text.length))
     }
 
-    /**
-     * 把内置模型解包到私有目录。
-     *
-     * 单个 gguf 超过 4 GB 时（ZIP64）打包/安装都可能出问题，所以同时支持分片存放：
-     * assets/models/default.gguf.part1 / .part2 ...，这里按名字顺序拼接。
-     */
-    private fun hasBundledModel(): Boolean {
-        val list = assets.list("models") ?: return false
-        return list.any { it == BUNDLED_MODEL || it.startsWith(BUNDLED_MODEL + ".part") }
-    }
-
-    private fun unpackBundled(target: File) {
-        val dir = "models"
-        val parts = (assets.list(dir) ?: emptyArray())
-            .filter { it.startsWith(BUNDLED_MODEL + ".part") }
-            .sorted()
-        target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, BUNDLED_MODEL + ".tmp")
-        FileOutputStream(tmp).use { out ->
-            if (parts.isNotEmpty()) {
-                for (p in parts) {
-                    assets.open("$dir/$p").use { it.copyTo(out, 1 shl 20) }
-                }
-            } else {
-                assets.open("$dir/$BUNDLED_MODEL").use { it.copyTo(out, 1 shl 20) }
+    private fun queryName(uri: Uri): String {
+        val proj = arrayOf(android.provider.OpenableColumns.DISPLAY_NAME)
+        contentResolver.query(uri, proj, null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) c.getString(idx)?.let { return it }
             }
         }
-        // 原子替换，避免中途被杀留下半个模型文件
-        if (target.exists()) target.delete()
-        if (!tmp.renameTo(target)) {
-            tmp.copyTo(target, overwrite = true)
-            tmp.delete()
+        return uri.lastPathSegment ?: "file"
+    }
+
+    private fun readTextLimited(uri: Uri, limit: Int): String {
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "无法读取文件" }
+            val buffer = CharArray(limit)
+            var total = 0
+            input.bufferedReader().use { reader ->
+                while (total < limit) {
+                    val n = reader.read(buffer, total, limit - total)
+                    if (n <= 0) break
+                    total += n
+                }
+            }
+            return String(buffer, 0, total)
         }
     }
 
     // ---------------- 模型加载 ----------------
 
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != pickModel || resultCode != RESULT_OK) return
-        val uri = data?.data ?: return
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (_: SecurityException) {
-            // 部分文档提供方不授予持久化权限，不影响本次使用
-        }
-        loadModel(uri)
-    }
-
     private fun loadModel(uri: Uri) {
-        setBusy(true, getString(R.string.status_loading))
-        appendTranscript("\n\n" + getString(R.string.log_select, uri.toString()))
+        b.toolbar.subtitle = getString(R.string.status_loading)
+        addSystem(getString(R.string.log_select, uri.toString()))
 
         Thread {
-            var result: String? = null
+            var info: String? = null
             try {
-                // 先尝试零拷贝：把 SAF 的 fd 直接交给 llama.cpp 做 mmap
                 val pfd = contentResolver.openFileDescriptor(uri, "r")
                 keepPfd?.close()
                 keepPfd = pfd
-                if (pfd != null) {
-                    result = tryLoad("/proc/self/fd/${pfd.fd}")
-                }
-                if (result == null) {
-                    // 退化为复制到私有目录（云盘 / 管道型 provider）
+                if (pfd != null) info = tryLoad("/proc/self/fd/${pfd.fd}")
+                if (info == null) {
                     keepPfd?.close()
                     keepPfd = null
-                    main.post { appendTranscript("\n" + getString(R.string.log_copying)) }
-                    val copied = copyToPrivate(uri)
-                    result = tryLoad(copied.absolutePath)
+                    main.post { addSystem(getString(R.string.log_copying)) }
+                    info = tryLoad(copyToPrivate(uri).absolutePath)
                 }
             } catch (t: Throwable) {
-                result = null
-                main.post { appendTranscript("\n" + getString(R.string.err_fmt, t.message ?: t.toString())) }
+                main.post { addSystem(getString(R.string.err_fmt, t.message ?: t.toString())) }
             }
 
-            val loaded = result
+            val loaded = info
             main.post {
                 if (loaded == null) {
                     modelReady = false
-                    modelStatus.text = getString(R.string.status_failed)
-                    appendTranscript("\n\n" + getString(R.string.log_on_failure))
-                    appendTranscript(logTail())
-                    setBusy(false, null)
+                    b.toolbar.subtitle = getString(R.string.status_idle_short)
+                    addSystem(getString(R.string.status_failed))
+                    addSystem(logTail())
                 } else {
                     modelReady = true
-                    modelStatus.text = getString(R.string.status_ready, loaded, config.source)
-                    appendTranscript("\n" + getString(R.string.log_ready, loaded))
-                    setBusy(false, null)
+                    b.toolbar.subtitle = loaded
+                    addSystem(getString(R.string.log_ready, loaded))
                 }
             }
         }.start()
     }
 
-    /** 返回模型信息字符串；失败返回 null。 */
     private fun tryLoad(path: String): String? {
         val h = LlamaBridge.nativeLoadModel(path, config.nCtx, resolveThreads())
         if (h == 0L) return null
@@ -336,100 +251,150 @@ class MainActivity : Activity() {
         val out = File(dir, "model.gguf")
         contentResolver.openInputStream(uri).use { input ->
             requireNotNull(input) { "无法打开模型文件" }
-            FileOutputStream(out).use { output -> input.copyTo(output, 1 shl 20) }
+            FileOutputStream(out).use { o -> input.copyTo(o, 1 shl 20) }
         }
         return out
     }
 
-    // ---------------- 生成 ----------------
+    // ---------------- 发送 ----------------
 
     private fun onSendClicked() {
         if (generating) {
+            cancelOnline.set(true)
             LlamaBridge.nativeCancel(handle)
             return
         }
-        cancelOnline.set(true)
 
-        val text = prompt.text.toString().trim()
+        val text = b.input.text.toString().trim()
         if (text.isEmpty()) return
+
         if (onlineMode) {
             if (!config.onlineConfigured) {
-                appendTranscript("\n\n" + getString(R.string.online_not_configured))
+                addSystem(getString(R.string.online_not_configured))
                 return
             }
         } else if (!modelReady || handle == 0L) {
-            appendTranscript("\n\n" + getString(R.string.need_model_first))
+            addSystem(getString(R.string.need_model_first))
             return
         }
 
-        prompt.setText("")
-        appendTranscript(getString(R.string.chat_you, text))
+        val payload = buildString {
+            attachment?.let {
+                append(getString(R.string.attach_prefix, it.name))
+                append('\n')
+                append(it.content)
+                append(getString(R.string.attach_suffix))
+            }
+            append(text)
+        }
+
+        b.input.setText("")
+        hideKeyboard()
+        addMessage(Message.Role.USER, text)
+        attachment = null
+
+        val answerIndex = addMessage(Message.Role.ASSISTANT, "")
+        messages[answerIndex].streaming = true
+        adapter.notifyItemChanged(answerIndex)
 
         generating = true
-        sendButton.text = getString(R.string.stop)
+        b.send.setImageResource(R.drawable.ic_stop)
         cancelOnline.set(false)
 
         Thread {
             val filter = ThinkFilter()
             var tokens = 0
             val started = SystemClock.elapsedRealtime()
+            fun onPiece(piece: String) {
+                tokens++
+                val visible = filter.feed(piece)
+                if (visible.isNotEmpty()) {
+                    main.post {
+                        messages[answerIndex].text += visible
+                        adapter.notifyItemChanged(answerIndex)
+                        scrollToBottom()
+                    }
+                }
+            }
+
             try {
                 if (onlineMode) {
-                    OnlineClient.stream(config, text, cancelOnline) { piece ->
-                        tokens += emit(filter, piece)
-                    }
+                    OnlineClient.stream(config, payload, cancelOnline) { onPiece(it) }
                 } else {
                     LlamaBridge.nativeGenerate(
-                        handle, text, config.maxTokens, config.topK, config.topP, config.temperature,
-                        LlamaBridge.TokenSink { piece -> tokens += emit(filter, piece) }
+                        handle, payload, config.maxTokens,
+                        config.topK, config.topP, config.temperature,
+                        LlamaBridge.TokenSink { onPiece(it) }
                     )
                 }
                 val tail = filter.finish()
-                if (tail.isNotEmpty()) main.post { appendTranscriptInline(tail) }
+                if (tail.isNotEmpty()) main.post {
+                    messages[answerIndex].text += tail
+                    adapter.notifyItemChanged(answerIndex)
+                }
             } catch (t: Throwable) {
-                main.post { appendTranscript("\n" + getString(R.string.err_fmt, t.message ?: t.toString())) }
+                main.post { addSystem(getString(R.string.generate_failed, t.message ?: t.toString())) }
             }
 
             val seconds = (SystemClock.elapsedRealtime() - started) / 1000.0
             val tps = if (seconds > 0) tokens / seconds else 0.0
+
             main.post {
-                if (filter.reasoning.isEmpty() && tokens > 0) {
-                    // 没说人话，只吐了思考 —— 明确告知，而不是显示空白
-                    appendTranscript("\n" + getString(R.string.cot_hidden_only))
+                messages[answerIndex].streaming = false
+                if (messages[answerIndex].text.isBlank()) {
+                    messages[answerIndex].text = getString(R.string.empty_reply)
                 }
-                appendTranscript(getString(R.string.stats_done, tokens, tps))
+                adapter.notifyItemChanged(answerIndex)
+                addSystem(getString(R.string.stats_msg, tokens, tps))
                 generating = false
-                sendButton.text = getString(R.string.send)
-                sendButton.isEnabled = modelReady
+                b.send.setImageResource(R.drawable.ic_send)
             }
         }.start()
     }
 
-    /** 把一段增量文本过 CoT 过滤器后送到界面，返回 token 计数增量。 */
-    private fun emit(filter: ThinkFilter, piece: String): Int {
-        val visible = filter.feed(piece)
-        if (visible.isNotEmpty()) main.post { appendTranscriptInline(visible) }
-        return 1
+    private fun hideKeyboard() {
+        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
+            .hideSoftInputFromWindow(b.input.windowToken, 0)
     }
 
-    // ---------------- 在线接口设置 ----------------
+    // ---------------- 在线 / 设置 ----------------
+
+    private fun toggleOnline() {
+        if (!config.onlineConfigured) {
+            addSystem(getString(R.string.online_not_configured))
+            return
+        }
+        onlineMode = !onlineMode
+        b.toolbar.subtitle = if (onlineMode) {
+            getString(R.string.mode_online, config.onlineModel)
+        } else {
+            getString(R.string.mode_local_short)
+        }
+        Toast.makeText(
+            this,
+            if (onlineMode) getString(R.string.online_on, config.onlineModel)
+            else getString(R.string.online_off),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
 
     private fun showSettingsDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(8))
         }
 
-        fun field(label: String, value: String, hintText: String, password: Boolean = false): EditText {
-            box.addView(TextView(this).apply {
-                text = label
-                textSize = 12f
-                setPadding(0, dp(10), 0, dp(2))
-                setTextColor(0xFF475467.toInt())
-            })
+        fun label(t: String) = android.widget.TextView(this).apply {
+            text = t
+            textSize = 12f
+            setPadding(0, dp(10), 0, dp(2))
+            setTextColor(0xFF475467.toInt())
+        }
+
+        fun field(value: String, hint: String, password: Boolean = false): EditText {
             val e = EditText(this).apply {
                 setText(value)
-                hint = hintText
+                this.hint = hint
                 textSize = 13f
                 if (password) {
                     inputType = android.text.InputType.TYPE_CLASS_TEXT or
@@ -440,13 +405,16 @@ class MainActivity : Activity() {
             return e
         }
 
-        val baseUrl = field(getString(R.string.cfg_base_url), config.onlineBaseUrl, "https://api.deepseek.com/v1")
-        val model = field(getString(R.string.cfg_model), config.onlineModel, "deepseek-chat")
-        val key = field(getString(R.string.cfg_api_key), config.onlineApiKey, "sk-...", password = true)
+        box.addView(label(getString(R.string.cfg_base_url)))
+        val baseUrl = field(config.onlineBaseUrl, "https://api.deepseek.com/v1")
+        box.addView(label(getString(R.string.cfg_model)))
+        val model = field(config.onlineModel, "deepseek-chat")
+        box.addView(label(getString(R.string.cfg_api_key)))
+        val key = field(config.onlineApiKey, "sk-...", password = true)
 
-        AlertDialog.Builder(this)
+        androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.settings_title)
-            .setView(ScrollView(this).apply { addView(box) })
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton(R.string.save) { _, _ ->
                 val updated = config.copy(
                     onlineBaseUrl = baseUrl.text.toString().trim(),
@@ -456,7 +424,12 @@ class MainActivity : Activity() {
                 )
                 val ok = LlamaConfig.save(this, updated)
                 config = LlamaConfig.load(this)
-                refreshOnlineSwitch()
+                onlineMode = config.onlineEnabled && config.onlineConfigured
+                b.toolbar.subtitle = if (onlineMode) {
+                    getString(R.string.mode_online, config.onlineModel)
+                } else {
+                    getString(R.string.status_idle_short)
+                }
                 Toast.makeText(
                     this,
                     if (ok) R.string.settings_saved else R.string.settings_save_failed,
@@ -467,133 +440,55 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** 配置变化后刷新开关状态（不触发 Toast） */
-    private fun refreshOnlineSwitch() {
-        onlineSwitch.setOnCheckedChangeListener(null)
-        val configured = config.onlineConfigured
-        onlineSwitch.isEnabled = configured
-        onlineSwitch.setText(
-            if (configured) R.string.online_switch_label else R.string.online_switch_unconfigured
-        )
-        onlineMode = configured && config.onlineEnabled
-        onlineSwitch.isChecked = onlineMode
-        onlineSwitch.setOnCheckedChangeListener { _, checked ->
-            onlineMode = checked
-            Toast.makeText(
-                this,
-                if (checked) R.string.mode_switched_online else R.string.mode_switched_local,
-                Toast.LENGTH_SHORT
-            ).show()
-        }
-    }
-
     // ---------------- 日志 ----------------
 
     private fun showLogDialog() {
         val nativeLog = LlamaBridge.nativeDumpLog().ifEmpty { getString(R.string.log_empty) }
         val text = getString(R.string.config_path_line, configPath) + "\n\n" + nativeLog
-        val body = TextView(this).apply {
+        val body = android.widget.TextView(this).apply {
             this.text = text
             textSize = 11f
             setPadding(dp(12), dp(12), dp(12), dp(12))
             setTextIsSelectable(true)
             typeface = android.graphics.Typeface.MONOSPACE
         }
-        val scroll = ScrollView(this).apply { addView(body) }
-        AlertDialog.Builder(this)
+        androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.log_title)
-            .setView(scroll)
+            .setView(android.widget.ScrollView(this).apply { addView(body) })
             .setPositiveButton(R.string.log_copy) { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("LocalMind log", text))
+                val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("LocalMind log", text))
                 Toast.makeText(this, R.string.log_copied, Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton(R.string.log_close, null)
             .show()
     }
 
-    // ---------------- 界面小工具 ----------------
+    private fun logTail(maxLines: Int = 12): String =
+        LlamaBridge.nativeDumpLog().trim().lines().takeLast(maxLines).joinToString("\n")
 
-    private fun logTail(maxLines: Int = 12): String {
-        val lines = LlamaBridge.nativeDumpLog().trim().lines()
-        return lines.takeLast(maxLines).joinToString("\n")
-    }
-
-    private fun setBusy(busy: Boolean, status: String?) {
-        chooseButton.isEnabled = !busy
-        prompt.isEnabled = !busy
-        sendButton.isEnabled = !busy && modelReady
-        busy.let { }
-        if (status != null) modelStatus.text = status
-    }
-
-    private fun appendTranscript(text: String) {
-        transcript.append(text)
-        scrollToBottom()
-    }
-
-    private fun appendTranscriptInline(text: String) {
-        transcript.append(text)
-        scrollToBottom()
-    }
-
-    private fun scrollToBottom() {
-        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
-    }
-
-    private fun applyInsets(root: LinearLayout) {
-        val baseLeft = dp(20)
-        val baseTop = dp(20)
-        val baseRight = dp(20)
-        val baseBottom = dp(12)
-        root.setPadding(baseLeft, baseTop, baseRight, baseBottom)
-
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            val left: Int
-            val top: Int
-            val right: Int
-            val bottom: Int
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val bars = insets.getInsets(
-                    WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-                )
-                left = bars.left
-                top = bars.top
-                right = bars.right
-                bottom = bars.bottom
-            } else {
-                @Suppress("DEPRECATION")
-                left = insets.systemWindowInsetLeft
-                @Suppress("DEPRECATION")
-                top = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                right = insets.systemWindowInsetRight
-                @Suppress("DEPRECATION")
-                bottom = insets.systemWindowInsetBottom
-            }
-            view.setPadding(
-                baseLeft + left, baseTop + top, baseRight + right, baseBottom + bottom
-            )
-            insets
-        }
-    }
-
-    private companion object {
-        const val BUNDLED_MODEL = "default.gguf"
-    }
+    // ---------------- 其它 ----------------
 
     private fun resolveThreads(): Int {
         if (config.threads > 0) return config.threads
-        val cores = Runtime.getRuntime().availableProcessors()
-        return cores.coerceIn(2, 6)
+        return Runtime.getRuntime().availableProcessors().coerceIn(2, 6)
     }
 
-    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun matchWrap() = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT,
-        ViewGroup.LayoutParams.WRAP_CONTENT
-    )
+    override fun onDestroy() {
+        if (handle != 0L) {
+            LlamaBridge.nativeCancel(handle)
+            LlamaBridge.nativeFree(handle)
+            handle = 0L
+        }
+        keepPfd?.close()
+        keepPfd = null
+        super.onDestroy()
+    }
 
-
+    private companion object {
+        const val REQ_PICK = 1001
+        const val MAX_ATTACH_CHARS = 4000
+    }
 }

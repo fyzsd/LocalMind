@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<menu xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@+id/action_model" android:title="@string/choose_model" />
+    <item android:id="@+id/action_online" android:title="@string/menu_online" />
+    <item android:id="@+id/action_online_settings" android:title="@string/settings_button" />
+    <item android:id="@+id/action_log" android:title="@string/view_log" />
+    <item android:id="@+id/action_clear" android:title="@string/menu_clear" />
+</menu>
