@@ -2,7 +2,7 @@
 
 独立 Android APK，在手机上**完全离线**运行本地大模型。不 Root、不修改系统分区、不联网推理，只用普通应用权限。
 
-## 当前版本 0.2.0：已接入 llama.cpp
+## 当前版本 0.2.1：已接入 llama.cpp
 
 相比 0.1.0（只有 UI 骨架），这一版把推理引擎真正编译并打包进去了：
 
@@ -15,6 +15,7 @@
 | **CoT 隐藏**：`think` 标签内容只进独立缓冲区，绝不进 UI | ✅ 已实现 + 6 个单元测试 |
 | UTF-8 边界缓冲（汉字被切成两个 token 也不会乱码） | ✅ 已实现 |
 | 单测 / lint | ✅ 6/6 通过，lint 0 问题 |
+| **主机实测推理**（同一份 `llama_core` 代码 + 真实 GGUF） | ✅ 已跑通，见下方「验证记录」 |
 | **真机跑通推理** | ⚠️ **待验证**（APK 已构建，需要装机实测） |
 
 ### 必须说清楚的限制
@@ -25,12 +26,26 @@
 - **纯 CPU 推理**：没有接 Vulkan/OpenCL GPU 后端，`n_gpu_layers = 0`。
 - **只支持 arm64-v8a**：32 位设备装不上（目标机型不受影响）。
 
+## 验证记录（2026-12-08）
+
+1. **单元测试**：`ThinkFilterTest` 6/6 通过 —— 覆盖整块思考、逐字符切碎的标签、只剩思考、
+   结尾半个标签、以及"思考内容绝不进入可见输出"。
+2. **lint**：`No issues found`。
+3. **主机推理实测**：把推理逻辑抽成 `llama_core`（不含 JNI），用 `tools/host_smoke.cpp`
+   在主机上加载真实的 `Qwen3-0.6B-Q4_0.gguf` 跑完了完整流程 ——
+   套 chat template、tokenize、decode、采样、UTF-8 边界缓冲全部正常，
+   模型输出里确实包含 think 段，证明 CoT 过滤确有必要。
+   日志：`build-*/host-smoke.log`。
+
+**仍未验证**：这些代码在 Android/bionic 上的运行期表现。JNI 包装层、`System.loadLibrary`、
+SAF 的 fd 直传路径只能真机验证。
+
 ## 版本与产物
 
 | 项 | 值 |
 | --- | --- |
 | 包名 | `app.localmind` |
-| versionName / versionCode | `0.2.0` / `2` |
+| versionName / versionCode | `0.2.1` / `3` |
 | minSdk / targetSdk / compileSdk | 26 / 35 / 35 |
 | ABI | `arm64-v8a`（含 `liblocalmind_llama.so`，8.1 MB） |
 | 签名 | Android Debug（v2 方案） |

@@ -17,6 +17,7 @@ clang++-18 \
   -std=c++17 -O2 -fPIC -shared -static-libstdc++ \
   -Wl,-z,max-page-size=16384 -Wl,--gc-sections \
   -I"$L/include" -I"$L/ggml/include" \
+  app/src/main/cpp/llama_core.cpp \
   app/src/main/cpp/llama_jni.cpp \
   -o "$OUT/liblocalmind_llama.so" \
   -Wl,--start-group \

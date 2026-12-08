@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LocalMind</string>
-    <string name="subtitle">本地 AI · 离线推理 v0.2.0</string>
+    <string name="subtitle">本地 AI · 离线推理 v0.2.1</string>
 
     <string name="choose_model">选择 GGUF 模型文件</string>
     <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件（如 Qwen3-8B-Q4_K_M）。</string>
