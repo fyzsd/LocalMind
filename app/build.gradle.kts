@@ -11,20 +11,22 @@ android {
         applicationId = "app.localmind"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
 
-        // 只保留中文与英文资源，减小包体
         resourceConfigurations += listOf("zh", "en")
+
+        // 只带 arm64-v8a：目标机型是 ARM64，32 位没有意义且会让包体翻倍
+        ndk {
+            abiFilters += "arm64-v8a"
+        }
     }
 
     buildTypes {
         debug {
             isMinifyEnabled = false
-            applicationIdSuffix = ""
         }
         release {
-            // 第一阶段先不做混淆；后续接入 llama.cpp 后再开 R8
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -41,4 +43,21 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+
+    // native 库不在 Gradle 里编译（ARM64 主机没有可用的 NDK clang / ninja），
+    // 由 scripts/build-native.sh 预编译后放进 src/main/jniLibs/。
+    // 目标机型是手机，ChromeOS 的 x86_64 ABI 提示与本项目无关
+    lint {
+        disable += setOf("ChromeOsAbiSupport", "TypographyDashes")
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false
+        }
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

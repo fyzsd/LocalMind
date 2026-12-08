@@ -1,22 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LocalMind</string>
-
-    <string name="subtitle">本地 AI · 独立 Android 原型 v0.1.0</string>
+    <string name="subtitle">本地 AI · 离线推理 v0.2.0</string>
 
     <string name="choose_model">选择 GGUF 模型文件</string>
-    <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件。</string>
-    <string name="model_selected">已选择模型文件：\n%1$s</string>
+    <string name="model_none">尚未选择模型。请先选择手机存储中的 .gguf 文件（如 Qwen3-8B-Q4_K_M）。</string>
+    <string name="status_loading">正在加载模型…（8B 模型首次加载需要十几秒到一分钟，请勿退出）</string>
+    <string name="status_failed">模型加载失败。请确认文件是完整的 GGUF，且不是分片模型的首片以外部分。</string>
+    <string name="status_ready">模型已就绪：%1$s</string>
 
     <string name="section_chat">对话</string>
-    <string name="welcome">LocalMind 原型已启动。\n\n当前 APK 先验证界面、文件选择和安装流程；本版本尚未接入 llama.cpp 推理引擎，因此不会假装模型已经运行。</string>
+    <string name="welcome">LocalMind 已内置 llama.cpp。选择一个 .gguf 模型后即可完全离线对话。\n\n模型的思考过程（CoT）不会显示，这里只出现最终回答。</string>
 
-    <string name="prompt_hint">输入消息（推理引擎接入后启用）</string>
+    <string name="prompt_hint">输入消息，点发送开始离线推理</string>
     <string name="send">发送</string>
-    <string name="footer">安全策略：普通应用权限 · 不需要 Root · 不修改系统分区</string>
+    <string name="stop">停止</string>
+    <string name="footer">普通应用权限 · 无需 Root · 不修改系统分区 · 全程离线</string>
 
     <string name="need_model_first">请先选择模型文件。</string>
-    <string name="engine_not_ready">模型文件已选中，但当前构建尚未集成推理引擎。</string>
-    <string name="transcript_turn">你：%1$s\nLocalMind：%2$s</string>
-    <string name="model_uri_acquired">[系统] 已取得模型文件 URI。下一阶段接入 llama.cpp。</string>
+    <string name="chat_you">\n\n你：%1$s\nLocalMind：</string>
+    <string name="stats_done">\n\n[生成 %1$d 个 token · %2$.1f tok/s]</string>
+    <string name="cot_hidden_only">\n[模型只输出了思考内容，已按设置隐藏]</string>
+    <string name="err_fmt">\n[错误] %1$s</string>
+
+    <string name="log_select">[系统] 选择模型：%1$s</string>
+    <string name="log_copying">[系统] 该文件不支持直接映射，正在复制到应用私有目录…</string>
+    <string name="log_ready">[系统] 已加载：%1$s</string>
 </resources>

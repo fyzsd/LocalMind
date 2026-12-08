@@ -1,78 +1,92 @@
 # LocalMind Android
 
-独立 Android APK，目标是在手机上**完全离线**运行本地大模型。不 Root、不修改系统分区、不需要解锁 Bootloader，只用普通应用权限。
+独立 Android APK，在手机上**完全离线**运行本地大模型。不 Root、不修改系统分区、不联网推理，只用普通应用权限。
 
-## 当前状态（第一阶段：0.1.0）
+## 当前版本 0.2.0：已接入 llama.cpp
 
-已完成：
+相比 0.1.0（只有 UI 骨架），这一版把推理引擎真正编译并打包进去了：
 
-- 可独立构建、可安装的 APK（`app.localmind`，minSdk 26 / targetSdk 35）
-- 原生 View 聊天界面骨架：标题、模型选择、对话区、输入框、发送
-- 通过系统文件选择器（SAF）选择任意 `.gguf` 文件，并申请持久化读权限
-- 自适应启动图标、浅色主题、edge-to-edge 安全区内边距适配（Android 15+）
-- Gradle Wrapper（8.9）+ GitHub Actions 云端构建
+| 能力 | 状态 |
+| --- | --- |
+| llama.cpp 交叉编译为 arm64-v8a 静态库并链接进 JNI | ✅ 已编译、已链接 |
+| `System.loadLibrary` + JNI 桥（加载 / 生成 / 取消 / 释放） | ✅ 已实现 |
+| GGUF 模型加载（优先 mmap SAF 的 fd，失败退化为复制） | ✅ 已实现 |
+| 流式输出到界面 | ✅ 已实现 |
+| **CoT 隐藏**：`think` 标签内容只进独立缓冲区，绝不进 UI | ✅ 已实现 + 6 个单元测试 |
+| UTF-8 边界缓冲（汉字被切成两个 token 也不会乱码） | ✅ 已实现 |
+| 单测 / lint | ✅ 6/6 通过，lint 0 问题 |
+| **真机跑通推理** | ⚠️ **待验证**（APK 已构建，需要装机实测） |
 
-**尚未完成（明确标注，不是已实现功能）：**
+### 必须说清楚的限制
 
-- ❌ llama.cpp 未集成，**没有任何本地推理能力**
-- ❌ 选择模型后只能拿到文件 URI，不能加载权重、不能生成 token
-- ❌ 没有 CoT（思维链）过滤逻辑——因为还没有推理输出可过滤
-- ❌ 没有会话持久化、没有多轮上下文管理
-- ✅ 已在真机（realme GT 7 Pro / Android 17）安装并成功启动，界面渲染正常（2026-12-08 验收）
-
-界面与文案已经如实反映以上限制，不会伪造"模型已运行"的假象。
+- **没有在真机上验证过推理能跑通**。原生代码逻辑只经过编译期检查，运行期行为（模型加载、token 生成）尚未实测。第一次跑不起来是有可能的，需要看 logcat。
+- **每次生成重建 context**：模型常驻内存，但 KV cache 每次生成重建（为了绕开不同版本 KV 清理 API 的差异）。代价是每轮多几十毫秒。
+- **单轮对话**：没有多轮上下文积累，每次提问独立。
+- **纯 CPU 推理**：没有接 Vulkan/OpenCL GPU 后端，`n_gpu_layers = 0`。
+- **只支持 arm64-v8a**：32 位设备装不上（目标机型不受影响）。
 
 ## 版本与产物
 
 | 项 | 值 |
 | --- | --- |
 | 包名 | `app.localmind` |
-| versionName | `0.1.0` |
-| versionCode | `1` |
+| versionName / versionCode | `0.2.0` / `2` |
 | minSdk / targetSdk / compileSdk | 26 / 35 / 35 |
-| ABI | 通用（当前无 native 库） |
+| ABI | `arm64-v8a`（含 `liblocalmind_llama.so`，8.1 MB） |
 | 签名 | Android Debug（v2 方案） |
-
-产物：`app/build/outputs/apk/debug/app-debug.apk`
 
 ## 构建
 
-需要 JDK 17、Android SDK（build-tools 35.0.0、platform android-35）。
+### 1. 编译 llama.cpp 静态库（只需一次）
+
+```bash
+git clone --depth 1 https://github.com/ggml-org/llama.cpp
+cd llama.cpp
+cmake -S . -B build-android -G Ninja \
+  -DCMAKE_TOOLCHAIN_FILE=/path/to/android-arm64.cmake \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+  -DGGML_OPENMP=OFF -DGGML_NATIVE=OFF -DGGML_LLAMAFILE=OFF \
+  -DGGML_CPU_ARM_ARCH="armv8.2-a+dotprod+i8mm" \
+  -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+  -DLLAMA_BUILD_SERVER=OFF -DLLAMA_CURL=OFF -DBUILD_SHARED_LIBS=OFF
+cmake --build build-android -j3 --target llama ggml
+```
+
+`android-arm64.cmake` 是关键：官方 NDK 的 clang 只有 x86_64 版本，在 ARM64 主机上跑不了，
+所以直接借用 NDK 的 **sysroot**，用主机自带的 `clang-18 + ld.lld-18` 交叉编译。
+
+> ⚠️ `CMAKE_POSITION_INDEPENDENT_CODE=ON` 不能省。默认编出来的静态库没有 `-fPIC`，
+> 链接进 `.so` 时会报 `relocation R_AARCH64_ADR_PREL_PG_HI21 ... recompile with -fPIC`。
+
+### 2. 编译 JNI 库
+
+```bash
+./scripts/build-native.sh          # 产物：app/src/main/jniLibs/arm64-v8a/liblocalmind_llama.so
+```
+
+### 3. 打包 APK
 
 ```bash
 ./gradlew assembleDebug
 ```
 
 `local.properties` 里写 `sdk.dir=/path/to/android-sdk`。
+在 ARM64 主机上还需要（写进 `~/.gradle/gradle.properties`，**不要提交**）：
 
-### 在 ARM64 Linux 上构建（如手机上的 Ubuntu 容器）
-
-Google 官方的 `aapt2` 与 `zipalign` 只有 x86_64 版本，在 ARM64 主机上会报
-`cannot execute binary file`。解决办法是使用静态编译的 ARM64 版 build-tools，
-通过 Gradle 属性覆盖 aapt2：
-
-```bash
-# 一次性准备（二选一：自己编译，或用社区预编译的静态 aarch64 包）
-curl -LO https://github.com/lzhiyong/android-sdk-tools/releases/download/35.0.2/android-sdk-tools-static-aarch64.zip
-unzip -q android-sdk-tools-static-aarch64.zip -d /opt/sdk-tools-arm64
-
-# 写入 ~/.gradle/gradle.properties（不要提交到仓库，这是机器级配置）
+```properties
 android.aapt2FromMavenOverride=/opt/sdk-tools-arm64/build-tools/aapt2
 ```
 
-之后 `./gradlew assembleDebug` 即可正常编译资源。CI（x86_64 runner）不需要这个覆盖。
-
 ## 技术基线
 
-- Kotlin 2.0.21
-- Android Gradle Plugin 8.7.3
-- Gradle 8.9
-- JDK 17
-- 无第三方运行时依赖（仅平台 API + Kotlin 标准库）
+- Kotlin 2.0.21 / AGP 8.7.3 / Gradle 8.9 / JDK 17
+- llama.cpp：`ggml-org/llama.cpp` @ `4e79b86`（2026-12-08）
+- 无第三方运行时依赖（只有平台 API + Kotlin 标准库 + junit 测试依赖）
 
 ## 路线图
 
-1. **第一阶段（本次）**：基础 APK 可构建、可安装 —— **已完成，真机启动通过**
-2. 第二阶段：接入 llama.cpp（NDK + JNI，arm64-v8a），加载 GGUF 并跑通一次生成
-3. 第三阶段：流式输出 UI、CoT 隐藏（只显示最终回答）、多轮上下文、模型管理
-4. 第四阶段：性能调优（线程数、KV cache 量化、可选 GPU/Vulkan 后端）
+1. ~~基础 APK 可构建、可安装~~ ✅ 0.1.0
+2. ~~接入 llama.cpp 并跑通一次生成~~ 代码完成，**真机验证待做**
+3. 多轮上下文、模型管理、CoT 折叠查看
+4. 性能调优：`-t` 扫描、KV cache q8_0、可选 GPU 后端

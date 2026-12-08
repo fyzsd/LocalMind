@@ -5,6 +5,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -13,13 +17,24 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.io.File
+import java.io.FileOutputStream
 
 class MainActivity : Activity() {
-    private var modelUri: Uri? = null
+
     private lateinit var modelStatus: TextView
     private lateinit var transcript: TextView
     private lateinit var prompt: EditText
+    private lateinit var sendButton: Button
+    private lateinit var chooseButton: Button
+    private lateinit var scroll: ScrollView
 
+    private var handle = 0L
+    private var modelReady = false
+    private var generating = false
+    private var keepPfd: ParcelFileDescriptor? = null
+
+    private val main = Handler(Looper.getMainLooper())
     private val pickModel = 1001
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -27,26 +42,23 @@ class MainActivity : Activity() {
 
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, 0, 0, 0)
             setBackgroundColor(0xFFF7F8FA.toInt())
         }
 
-        val title = TextView(this).apply {
+        page.addView(TextView(this).apply {
             text = getString(R.string.app_name)
             textSize = 28f
             setTextColor(0xFF172033.toInt())
-        }
-        page.addView(title)
+        })
 
-        val subtitle = TextView(this).apply {
+        page.addView(TextView(this).apply {
             text = getString(R.string.subtitle)
             textSize = 14f
-            setPadding(0, dp(4), 0, dp(20))
+            setPadding(0, dp(4), 0, dp(16))
             setTextColor(0xFF667085.toInt())
-        }
-        page.addView(subtitle)
+        })
 
-        val choose = Button(this).apply {
+        chooseButton = Button(this).apply {
             text = getString(R.string.choose_model)
             setOnClickListener {
                 val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
@@ -56,25 +68,24 @@ class MainActivity : Activity() {
                 startActivityForResult(intent, pickModel)
             }
         }
-        page.addView(choose, matchWrap())
+        page.addView(chooseButton, matchWrap())
 
         modelStatus = TextView(this).apply {
             text = getString(R.string.model_none)
             textSize = 13f
-            setPadding(0, dp(12), 0, dp(18))
+            setPadding(0, dp(10), 0, dp(14))
             setTextColor(0xFF475467.toInt())
         }
         page.addView(modelStatus)
 
-        val divider = TextView(this).apply {
+        page.addView(TextView(this).apply {
             text = getString(R.string.section_chat)
             textSize = 18f
             setTextColor(0xFF172033.toInt())
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        page.addView(divider)
+            setPadding(0, dp(6), 0, dp(8))
+        })
 
-        val scroll = ScrollView(this)
+        scroll = ScrollView(this)
         transcript = TextView(this).apply {
             text = getString(R.string.welcome)
             textSize = 15f
@@ -93,40 +104,194 @@ class MainActivity : Activity() {
         }
         page.addView(prompt, matchWrap())
 
-        val send = Button(this).apply {
+        sendButton = Button(this).apply {
             text = getString(R.string.send)
-            setOnClickListener {
-                val message = prompt.text.toString().trim()
-                if (message.isNotEmpty()) {
-                    val prefix = getString(
-                        if (modelUri == null) R.string.need_model_first else R.string.engine_not_ready
-                    )
-                    transcript.append(
-                        "\n\n" + getString(R.string.transcript_turn, message, prefix)
-                    )
-                    prompt.text.clear()
-                }
-            }
+            isEnabled = false
+            setOnClickListener { onSendClicked() }
         }
-        page.addView(send, matchWrap())
+        page.addView(sendButton, matchWrap())
 
-        val footer = TextView(this).apply {
+        page.addView(TextView(this).apply {
             text = getString(R.string.footer)
             textSize = 11f
             gravity = Gravity.CENTER
             setTextColor(0xFF667085.toInt())
-            setPadding(0, dp(18), 0, 0)
-        }
-        page.addView(footer)
+            setPadding(0, dp(14), 0, 0)
+        })
 
         setContentView(page)
         applyInsets(page)
     }
 
-    /**
-     * Android 15+ 默认 edge-to-edge，内容会顶到状态栏/导航栏下面。
-     * 这里按系统栏与刘海安全区补内边距，保证页面不被遮挡。
-     */
+    override fun onDestroy() {
+        if (handle != 0L) {
+            LlamaBridge.nativeCancel(handle)
+            LlamaBridge.nativeFree(handle)
+            handle = 0L
+        }
+        keepPfd?.close()
+        keepPfd = null
+        super.onDestroy()
+    }
+
+    // ---------------- 模型加载 ----------------
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != pickModel || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        try {
+            contentResolver.takePersistableUriPermission(
+                uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: SecurityException) {
+            // 部分文档提供方不授予持久化权限，不影响本次使用
+        }
+        loadModel(uri)
+    }
+
+    private fun loadModel(uri: Uri) {
+        setBusy(true, getString(R.string.status_loading))
+        appendTranscript("\n\n" + getString(R.string.log_select, uri.toString()))
+
+        Thread {
+            var result: String? = null
+            try {
+                // 先尝试零拷贝：把 SAF 的 fd 直接交给 llama.cpp 做 mmap
+                val pfd = contentResolver.openFileDescriptor(uri, "r")
+                keepPfd?.close()
+                keepPfd = pfd
+                if (pfd != null) {
+                    result = tryLoad("/proc/self/fd/${pfd.fd}")
+                }
+                if (result == null) {
+                    // 退化为复制到私有目录（云盘 / 管道型 provider）
+                    keepPfd?.close()
+                    keepPfd = null
+                    main.post { appendTranscript("\n" + getString(R.string.log_copying)) }
+                    val copied = copyToPrivate(uri)
+                    result = tryLoad(copied.absolutePath)
+                }
+            } catch (t: Throwable) {
+                result = null
+                main.post { appendTranscript("\n" + getString(R.string.err_fmt, t.message ?: t.toString())) }
+            }
+
+            val loaded = result
+            main.post {
+                if (loaded == null) {
+                    modelReady = false
+                    modelStatus.text = getString(R.string.status_failed)
+                    setBusy(false, null)
+                } else {
+                    modelReady = true
+                    modelStatus.text = getString(R.string.status_ready, loaded)
+                    appendTranscript("\n" + getString(R.string.log_ready, loaded))
+                    setBusy(false, null)
+                }
+            }
+        }.start()
+    }
+
+    /** 返回模型信息字符串；失败返回 null。 */
+    private fun tryLoad(path: String): String? {
+        val h = LlamaBridge.nativeLoadModel(path, N_CTX, inferThreads())
+        if (h == 0L) return null
+        synchronized(this) {
+            if (handle != 0L) LlamaBridge.nativeFree(handle)
+            handle = h
+        }
+        return LlamaBridge.nativeModelInfo(h)
+    }
+
+    private fun copyToPrivate(uri: Uri): File {
+        val dir = File(filesDir, "models").apply { mkdirs() }
+        val out = File(dir, "model.gguf")
+        contentResolver.openInputStream(uri).use { input ->
+            requireNotNull(input) { "无法打开模型文件" }
+            FileOutputStream(out).use { output -> input.copyTo(output, 1 shl 20) }
+        }
+        return out
+    }
+
+    // ---------------- 生成 ----------------
+
+    private fun onSendClicked() {
+        if (generating) {
+            LlamaBridge.nativeCancel(handle)
+            return
+        }
+        val text = prompt.text.toString().trim()
+        if (text.isEmpty()) return
+        if (!modelReady || handle == 0L) {
+            appendTranscript("\n\n" + getString(R.string.need_model_first))
+            return
+        }
+
+        prompt.setText("")
+        appendTranscript(getString(R.string.chat_you, text))
+
+        generating = true
+        sendButton.text = getString(R.string.stop)
+
+        Thread {
+            val filter = ThinkFilter()
+            var tokens = 0
+            val started = SystemClock.elapsedRealtime()
+            try {
+                LlamaBridge.nativeGenerate(handle, text, MAX_TOKENS, LlamaBridge.TokenSink { piece ->
+                    tokens++
+                    val visible = filter.feed(piece)
+                    if (visible.isNotEmpty()) {
+                        main.post { appendTranscriptInline(visible) }
+                    }
+                })
+                val tail = filter.finish()
+                if (tail.isNotEmpty()) main.post { appendTranscriptInline(tail) }
+            } catch (t: Throwable) {
+                main.post { appendTranscript("\n" + getString(R.string.err_fmt, t.message ?: t.toString())) }
+            }
+
+            val seconds = (SystemClock.elapsedRealtime() - started) / 1000.0
+            val tps = if (seconds > 0) tokens / seconds else 0.0
+            main.post {
+                if (filter.reasoning.isEmpty() && tokens > 0) {
+                    // 没说人话，只吐了思考 —— 明确告知，而不是显示空白
+                    appendTranscript("\n" + getString(R.string.cot_hidden_only))
+                }
+                appendTranscript(getString(R.string.stats_done, tokens, tps))
+                generating = false
+                sendButton.text = getString(R.string.send)
+                sendButton.isEnabled = modelReady
+            }
+        }.start()
+    }
+
+    // ---------------- 界面小工具 ----------------
+
+    private fun setBusy(busy: Boolean, status: String?) {
+        chooseButton.isEnabled = !busy
+        prompt.isEnabled = !busy
+        sendButton.isEnabled = !busy && modelReady
+        busy.let { }
+        if (status != null) modelStatus.text = status
+    }
+
+    private fun appendTranscript(text: String) {
+        transcript.append(text)
+        scrollToBottom()
+    }
+
+    private fun appendTranscriptInline(text: String) {
+        transcript.append(text)
+        scrollToBottom()
+    }
+
+    private fun scrollToBottom() {
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
     private fun applyInsets(root: LinearLayout) {
         val baseLeft = dp(20)
         val baseTop = dp(20)
@@ -158,38 +323,26 @@ class MainActivity : Activity() {
                 bottom = insets.systemWindowInsetBottom
             }
             view.setPadding(
-                baseLeft + left,
-                baseTop + top,
-                baseRight + right,
-                baseBottom + bottom
+                baseLeft + left, baseTop + top, baseRight + right, baseBottom + bottom
             )
             insets
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == pickModel && resultCode == RESULT_OK) {
-            val uri = data?.data ?: return
-            modelUri = uri
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: SecurityException) {
-                // 部分文档提供方不授予持久化权限，不影响本次会话使用
-            }
-            modelStatus.text = getString(R.string.model_selected, uri.toString())
-            transcript.append("\n\n" + getString(R.string.model_uri_acquired))
-        }
+    private fun inferThreads(): Int {
+        val cores = Runtime.getRuntime().availableProcessors()
+        return cores.coerceIn(2, 6)
     }
 
-    private fun dp(value: Int): Int =
-        (value * resources.displayMetrics.density).toInt()
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun matchWrap() = LinearLayout.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.WRAP_CONTENT
     )
+
+    private companion object {
+        const val N_CTX = 2048
+        const val MAX_TOKENS = 512
+    }
 }
