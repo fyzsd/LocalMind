@@ -156,7 +156,7 @@ void release(Session * s) {
     llama_backend_free();
 }
 
-bool generate(Session * s, const std::string & user_text, const GenParams & params,
+bool generate(Session * s, const std::vector<ChatTurn> & history, const GenParams & params,
               const TokenCb & on_token) {
     if (!s || !s->model) return false;
 
@@ -166,19 +166,31 @@ bool generate(Session * s, const std::string & user_text, const GenParams & para
 
     bool ok = true;
 
-    // ---- chat template ----
+    // ---- chat template（整段历史一起套模板）----
     const char * tmpl = llama_model_chat_template(s->model, nullptr);
     if (!tmpl) tmpl = "chatml";
-    llama_chat_message msg = {"user", user_text.c_str()};
-    std::vector<char> formatted(user_text.size() * 2 + 512);
-    int n_fmt = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(),
+
+    std::vector<llama_chat_message> msgs;
+    msgs.reserve(history.size());
+    size_t total_chars = 0;
+    for (const auto & t : history) {
+        msgs.push_back({t.role.c_str(), t.content.c_str()});
+        total_chars += t.role.size() + t.content.size();
+    }
+    std::vector<char> formatted(total_chars * 2 + 1024);
+    int n_fmt = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, formatted.data(),
                                           (int32_t) formatted.size());
     if (n_fmt > (int) formatted.size()) {
         formatted.resize(n_fmt);
-        n_fmt = llama_chat_apply_template(tmpl, &msg, 1, true, formatted.data(),
+        n_fmt = llama_chat_apply_template(tmpl, msgs.data(), msgs.size(), true, formatted.data(),
                                           (int32_t) formatted.size());
     }
-    std::string prompt = (n_fmt > 0) ? std::string(formatted.data(), n_fmt) : user_text;
+    std::string prompt = (n_fmt > 0) ? std::string(formatted.data(), n_fmt) : std::string();
+    if (prompt.empty()) {
+        for (const auto & t : history) {
+            prompt += t.role + ": " + t.content + "\n";
+        }
+    }
 
     // ---- tokenize ----
     const int cap = (int) prompt.size() + 16;

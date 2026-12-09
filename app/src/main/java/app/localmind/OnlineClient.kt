@@ -20,7 +20,7 @@ object OnlineClient {
 
     fun stream(
         cfg: LlamaConfig,
-        prompt: String,
+        messages: List<Pair<String, String>>,
         cancelled: AtomicBoolean,
         onToken: (String) -> Unit,
     ) {
@@ -34,10 +34,14 @@ object OnlineClient {
             put("stream", true)
             put("temperature", cfg.temperature.toDouble())
             put("max_tokens", cfg.maxTokens)
-            put("messages", JSONArray().put(JSONObject().apply {
-                put("role", "user")
-                put("content", prompt)
-            }))
+            put("messages", JSONArray().apply {
+                for ((role, content) in messages) {
+                    put(JSONObject().apply {
+                        put("role", role)
+                        put("content", content)
+                    })
+                }
+            })
         }.toString()
 
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {

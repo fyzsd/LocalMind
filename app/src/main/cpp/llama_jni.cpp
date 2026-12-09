@@ -68,7 +68,8 @@ Java_app_localmind_LlamaBridge_nativeFree(JNIEnv * /*env*/, jobject /*thiz*/, jl
 
 JNIEXPORT void JNICALL
 Java_app_localmind_LlamaBridge_nativeGenerate(JNIEnv * env, jobject /*thiz*/, jlong handle,
-                                              jstring jprompt, jint max_tokens, jint top_k,
+                                              jobjectArray jroles, jobjectArray jcontents,
+                                              jint max_tokens, jint top_k,
                                               jfloat top_p, jfloat temperature, jobject sink) {
     auto * s = as_session(handle);
     if (!s) return;
@@ -81,13 +82,27 @@ Java_app_localmind_LlamaBridge_nativeGenerate(JNIEnv * env, jobject /*thiz*/, jl
         return;
     }
 
-    const std::string text = to_std(env, jprompt);
+    const jsize n = env->GetArrayLength(jroles);
+    if (n <= 0) {
+        env->DeleteLocalRef(sink_cls);
+        return;
+    }
+    std::vector<lmcore::ChatTurn> history;
+    history.reserve((size_t) n);
+    for (jsize i = 0; i < n; i++) {
+        auto jr = (jstring) env->GetObjectArrayElement(jroles, i);
+        auto jc = (jstring) env->GetObjectArrayElement(jcontents, i);
+        history.push_back({to_std(env, jr), to_std(env, jc)});
+        env->DeleteLocalRef(jr);
+        env->DeleteLocalRef(jc);
+    }
+
     lmcore::GenParams params;
     params.max_tokens = max_tokens;
     params.top_k = top_k;
     params.top_p = top_p;
     params.temperature = temperature;
-    lmcore::generate(s, text, params, [&](const std::string & piece) {
+    lmcore::generate(s, history, params, [&](const std::string & piece) {
         jstring js = env->NewStringUTF(piece.c_str());
         env->CallVoidMethod(sink, on_token, js);
         env->DeleteLocalRef(js);

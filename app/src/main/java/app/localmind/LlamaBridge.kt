@@ -27,7 +27,8 @@ object LlamaBridge {
     /** 同步生成；必须在后台线程调用，结束后才返回。 */
     external fun nativeGenerate(
         handle: Long,
-        prompt: String,
+        roles: Array<String>,
+        contents: Array<String>,
         maxTokens: Int,
         topK: Int,
         topP: Float,

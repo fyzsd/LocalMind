@@ -4,6 +4,7 @@
 #include <atomic>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "llama.h"
 
@@ -19,6 +20,12 @@ struct Session {
 };
 
 using TokenCb = std::function<void(const std::string &)>;
+
+// 一轮对话消息（role: system / user / assistant）
+struct ChatTurn {
+    std::string role;
+    std::string content;
+};
 
 // 采样与生成长度参数，由 Java 侧的配置决定，避免把参数硬编码在 native 里。
 struct GenParams {
@@ -40,7 +47,7 @@ void release(Session * s);
 
 // 同步生成。on_token 只会收到完整的 UTF-8 字符串（多字节字符不会被打断）。
 // 返回 false 表示中途失败或被取消。
-bool generate(Session * s, const std::string & user_text, const GenParams & params,
+bool generate(Session * s, const std::vector<ChatTurn> & history, const GenParams & params,
               const TokenCb & on_token);
 
 // 把 llama.cpp / ggml 的日志重定向到内存环形缓冲，便于在 app 内查看与反馈。

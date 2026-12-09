@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "qwen3-0.6b-q4_0",
+      "name": "Qwen3-0.6B Q4_0",
+      "note": "410 MB · 手机友好，适合先试通",
+      "file": "Qwen3-0.6B-Q4_0.gguf",
+      "size_mb": 410,
+      "urls": [
+        "https://huggingface.co/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf",
+        "https://hf-mirror.com/ggml-org/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_0.gguf"
+      ]
+    },
+    {
+      "id": "qwen3-1.7b-q4km",
+      "name": "Qwen3-1.7B Q4_K_M",
+      "note": "1.1 GB · 速度与质量折中",
+      "file": "Qwen3-1.7B-Q4_K_M.gguf",
+      "size_mb": 1100,
+      "urls": [
+        "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+        "https://hf-mirror.com/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf"
+      ]
+    },
+    {
+      "id": "qwen3-4b-q4km",
+      "name": "Qwen3-4B Q4_K_M",
+      "note": "2.5 GB · 日常可用的甜点档",
+      "file": "Qwen3-4B-Q4_K_M.gguf",
+      "size_mb": 2500,
+      "urls": [
+        "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+        "https://hf-mirror.com/unsloth/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf"
+      ]
+    },
+    {
+      "id": "qwen3-8b-q4km",
+      "name": "Qwen3-8B Q4_K_M",
+      "note": "4.7 GB · 质量最好，需要充足内存",
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "size_mb": 4795,
+      "urls": [
+        "https://huggingface.co/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+        "https://hf-mirror.com/unsloth/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf"
+      ]
+    }
+  ]
+}

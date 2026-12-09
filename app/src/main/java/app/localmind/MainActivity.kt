@@ -36,6 +36,9 @@ class MainActivity : AppCompatActivity() {
     private var onlineMode = false
     private var nextId = 1L
 
+    /** 多轮上下文（role → content） */
+    private val history = mutableListOf<Pair<String, String>>()
+    private var downloading = false
     private var attachment: Attachment? = null
     private var pendingPicker: Pending = Pending.NONE
     private var keepPfd: ParcelFileDescriptor? = null
@@ -75,6 +78,7 @@ class MainActivity : AppCompatActivity() {
 
         b.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_models -> { showModelLibrary(); true }
                 R.id.action_model -> { pickModel(); true }
                 R.id.action_online -> { toggleOnline(); true }
                 R.id.action_online_settings -> { showSettingsDialog(); true }
@@ -116,10 +120,105 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearChat() {
+        synchronized(history) { history.clear() }
         val removed = messages.size
         messages.clear()
         if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
         addSystem(getString(R.string.welcome_msg))
+    }
+
+    // ---------------- 模型库 ----------------
+
+    private fun showModelLibrary() {
+        val presets = ModelPreset.loadAll(this)
+        if (presets.isEmpty()) {
+            addSystem(getString(R.string.model_download_failed, "内置模型列表为空"))
+            return
+        }
+        val downloader = ModelDownloader(this)
+        val labels = presets.map { p ->
+            val f = downloader.targetFile(p)
+            val state = if (f.isFile && f.length() > (1L shl 20)) {
+                getString(R.string.model_already)
+            } else {
+                getString(R.string.model_not_downloaded)
+            }
+            "${p.name}\n${p.note} · $state"
+        }.toTypedArray()
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.model_library_title)
+            .setItems(labels) { _, which ->
+                val p = presets[which]
+                val f = downloader.targetFile(p)
+                if (f.isFile && f.length() > (1L shl 20)) {
+                    loadFromPath(f)
+                } else {
+                    confirmDownload(p)
+                }
+            }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
+    private fun confirmDownload(preset: ModelPreset) {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.model_download_title)
+            .setMessage(getString(R.string.model_download_msg, preset.name, preset.sizeMb))
+            .setPositiveButton(R.string.model_download_ok) { _, _ -> startDownload(preset) }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
+    private fun startDownload(preset: ModelPreset) {
+        if (downloading) {
+            Toast.makeText(this, R.string.dl_busy, Toast.LENGTH_SHORT).show()
+            return
+        }
+        downloading = true
+        addSystem(getString(R.string.model_download_title) + ": " + preset.name)
+
+        Thread {
+            val downloader = ModelDownloader(this)
+            try {
+                val file = downloader.download(preset, { got, total ->
+                    val pct = if (total > 0) (got * 100 / total).toInt() else 0
+                    main.post {
+                        b.toolbar.subtitle = getString(R.string.model_downloading, pct)
+                    }
+                })
+                main.post {
+                    b.toolbar.subtitle = getString(R.string.model_downloaded_loading)
+                    loadFromPath(file)
+                }
+            } catch (t: Throwable) {
+                main.post {
+                    b.toolbar.subtitle = getString(R.string.status_idle_short)
+                    addSystem(getString(R.string.model_download_failed, t.message ?: t.toString()))
+                }
+            } finally {
+                downloading = false
+            }
+        }.start()
+    }
+
+    /** 从已下载文件加载（下载完成后直接用，避免再走一次文件选择） */
+    private fun loadFromPath(file: File) {
+        Thread {
+            val info = tryLoad(file.absolutePath)
+            main.post {
+                if (info == null) {
+                    modelReady = false
+                    b.toolbar.subtitle = getString(R.string.status_idle_short)
+                    addSystem(getString(R.string.model_load_failed))
+                    addSystem(logTail())
+                } else {
+                    modelReady = true
+                    b.toolbar.subtitle = info
+                    addSystem(getString(R.string.log_ready, info))
+                }
+            }
+        }.start()
     }
 
     // ---------------- 选文件 ----------------
@@ -288,6 +387,10 @@ class MainActivity : AppCompatActivity() {
             append(text)
         }
 
+        // 多轮：把历史一起送进去，超出预算就从最旧的开始丢
+        history.add("user" to payload)
+        trimHistory()
+
         b.input.setText("")
         hideKeyboard()
         addMessage(Message.Role.USER, text)
@@ -318,12 +421,15 @@ class MainActivity : AppCompatActivity() {
             }
 
             try {
+                val snapshot = synchronized(history) { history.toList() }
                 if (onlineMode) {
-                    OnlineClient.stream(config, payload, cancelOnline) { onPiece(it) }
+                    OnlineClient.stream(config, snapshot, cancelOnline) { onPiece(it) }
                 } else {
                     LlamaBridge.nativeGenerate(
-                        handle, payload, config.maxTokens,
-                        config.topK, config.topP, config.temperature,
+                        handle,
+                        snapshot.map { it.first }.toTypedArray(),
+                        snapshot.map { it.second }.toTypedArray(),
+                        config.maxTokens, config.topK, config.topP, config.temperature,
                         LlamaBridge.TokenSink { onPiece(it) }
                     )
                 }
@@ -345,11 +451,30 @@ class MainActivity : AppCompatActivity() {
                     messages[answerIndex].text = getString(R.string.empty_reply)
                 }
                 adapter.notifyItemChanged(answerIndex)
+                val answer = messages[answerIndex].text
+                if (answer.isNotBlank() && answer != getString(R.string.empty_reply)) {
+                    synchronized(history) {
+                        history.add("assistant" to answer)
+                        trimHistoryLocked()
+                    }
+                }
                 addSystem(getString(R.string.stats_msg, tokens, tps))
                 generating = false
                 b.send.setImageResource(R.drawable.ic_send)
             }
         }.start()
+    }
+
+    /** 估算历史占用并按上下文预算裁剪（中文按 1 token≈1.5 字符保守估计）。 */
+    private fun trimHistory() {
+        synchronized(history) { trimHistoryLocked() }
+    }
+
+    private fun trimHistoryLocked() {
+        val budgetChars = ((config.nCtx - config.maxTokens) * 1.5).toInt().coerceAtLeast(800)
+        while (history.sumOf { it.first.length + it.second.length } > budgetChars && history.size > 1) {
+            history.removeAt(0)
+        }
     }
 
     private fun hideKeyboard() {
