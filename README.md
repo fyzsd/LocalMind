@@ -39,7 +39,7 @@
 3. 等顶栏副标题变成「模型已就绪」即可对话
    - 也可以走菜单 →「模型库（内置下载）」直接下载预设模型
 4. 要加附件：点输入框左侧 `+`
-5. 要切换在线模型：菜单 →「在线接口设置（Key）」填 `base_url / model / key`，再点菜单里的「切换在线模型」
+5. 要切换在线模型：菜单 →「在线接口设置」选预设（默认 DeepSeek），填上 key 保存即可；再用菜单里的「切换在线模型」上线
 
 ## 已实现 / 未实现
 
@@ -112,23 +112,51 @@ android.aapt2FromMavenOverride=/path/to/arm64-build-tools/aapt2
 
 ## 在线接口配置
 
-配置文件（首次启动自动生成，也可在 App 内改）：
+App 内：菜单 →「在线接口设置」。默认预设 **DeepSeek**，只填 API Key 也能用；
+也可以切换 OpenAI / Kimi / 硅基流动 / 自定义。
 
-```
-/sdcard/Android/data/app.localmind/files/localmind.json
-```
+规则：
+
+- `base_url` 是 OpenAI 兼容根地址。App 会自动补 `https://`、去掉末尾斜杠，再拼 `/chat/completions`
+- `model` 必须是**服务端真实存在的模型 id**，不是显示名，也不是服务商品牌名
+- `api_key` 可选；只填 key 时地址和模型会回落到 DeepSeek 默认值
+- 保存后写回 `/sdcard/Android/data/app.localmind/files/localmind.json`
+
+预设存在 `online.presets` 数组里，可以自己增删（`name` 是给你看的，`model` 才是发给服务端的）：
 
 ```json
 "online": {
-  "enabled": false,
+  "enabled": true,
+  "preset": "deepseek",
   "base_url": "https://api.deepseek.com/v1",
   "model": "deepseek-chat",
   "api_key": "",
-  "timeout_ms": 60000
+  "presets": [
+    { "id": "deepseek", "name": "DeepSeek", "base_url": "https://api.deepseek.com/v1", "model": "deepseek-chat" },
+    { "id": "openai",   "name": "OpenAI",   "base_url": "https://api.openai.com/v1",   "model": "gpt-4o-mini" }
+  ]
 }
 ```
 
 > 不要把真实 key 提交进仓库：APK 可反编译，写死的 key 等于公开。
+
+### 为什么提示「该接口不支持这个模型名」（HTTP 400）
+
+典型报错：
+
+```
+HTTP 400: {"error":{"message":"The supported API model names are deepseek-flash,
+deepseek-v4-pro, but you passed blue fatfish.","type":"invalid_request_error"}}
+```
+
+- 请求**已经到达服务端、鉴权也通过了**，失败原因是 `model` 字段查不到
+- `blue fatfish` 这类名字是预设的显示名或服务商品牌名，不是模型 id；服务端只认它注册过的 id
+- 修法：把 `model` 改成报错里列出的名字（如 `deepseek-flash`），或换成服务商文档里的 id
+- 该接口支持哪些模型：`GET {base_url}/models` 一般能列出来（需要带 `Authorization: Bearer <key>`）
+- 对照：`401` 是 key 不对，连接失败是网络/地址问题，`400` 基本都是请求参数（多为 `model`）不对
+
+小提示：0.7.2 起每条回复上方会标出「模型 · 在线/本地」，切换在线与离线时会写进对话，
+不会再出现「以为在离线、其实是上一条在线回复」的混淆。
 
 ## 技术栈
 
