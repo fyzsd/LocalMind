@@ -25,7 +25,7 @@ object OnlineClient {
         onToken: (String) -> Unit,
     ) {
         if (!cfg.onlineConfigured) {
-            throw Failure("在线接口未配置：请在 localmind.json 填 online.base_url 与 online.model")
+            throw Failure("在线接口未配置：请在菜单 →「在线接口设置」填写接口地址与模型名")
         }
 
         val endpoint = endpointOf(cfg.onlineBaseUrl)

@@ -5,7 +5,7 @@
     <string name="choose_model">选择 GGUF 模型文件</string>
     <string name="status_loading">正在加载模型…（8B 模型首次加载需要十几秒到一分钟，请勿退出）</string>
     <string name="status_failed">模型加载失败。请确认文件是完整的 GGUF，且不是分片模型的首片以外部分。</string>
-    <string name="online_not_configured">未配置在线接口。请在 localmind.json 的 online 段填 base_url / model（可选 api_key）。</string>
+    <string name="online_not_configured">在线接口没配置完整：右上角菜单 →「在线接口设置」，填接口地址和模型名（只填 API Key 不够）。</string>
     <string name="mode_online">在线 · %1$s</string>
     <string name="mode_local_short">本地模型（离线）</string>
     <string name="attach_prefix">【附件：%1$s】\n&lt;&lt;&lt;\n</string>

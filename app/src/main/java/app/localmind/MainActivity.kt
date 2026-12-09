@@ -549,10 +549,12 @@ class MainActivity : AppCompatActivity() {
             return e
         }
 
+        // 空配置时直接把默认值填进输入框（placeholder 不是值，用户很容易只贴 key 就保存）
+        val defaultOnline = LlamaConfig.normalizedOnline(config.onlineBaseUrl, config.onlineModel)
         box.addView(label(getString(R.string.cfg_base_url)))
-        val baseUrl = field(config.onlineBaseUrl, "https://api.deepseek.com/v1")
+        val baseUrl = field(defaultOnline.first, LlamaConfig.DEFAULT_ONLINE_BASE_URL)
         box.addView(label(getString(R.string.cfg_model)))
-        val model = field(config.onlineModel, "deepseek-chat")
+        val model = field(defaultOnline.second, LlamaConfig.DEFAULT_ONLINE_MODEL)
         box.addView(label(getString(R.string.cfg_api_key)))
         val key = field(config.onlineApiKey, "sk-...")
         // 一个「粘贴」按钮，省得在框里长按找粘贴菜单
@@ -578,9 +580,13 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.settings_title)
             .setView(android.widget.ScrollView(this).apply { addView(box) })
             .setPositiveButton(R.string.save) { _, _ ->
+                val (url, modelName) = LlamaConfig.normalizedOnline(
+                    baseUrl.text.toString(),
+                    model.text.toString(),
+                )
                 val updated = config.copy(
-                    onlineBaseUrl = baseUrl.text.toString().trim(),
-                    onlineModel = model.text.toString().trim(),
+                    onlineBaseUrl = url,
+                    onlineModel = modelName,
                     onlineApiKey = key.text.toString().trim(),
                     onlineEnabled = true,
                 )
@@ -599,6 +605,8 @@ class MainActivity : AppCompatActivity() {
                     if (ok) R.string.settings_saved else R.string.settings_save_failed,
                     Toast.LENGTH_SHORT
                 ).show()
+                // 保存失败要留下可排查的痕迹，而不是只闪一下 toast
+                if (!ok) addSystem(getString(R.string.settings_save_failed) + "：" + configPath)
             }
             .setNegativeButton(R.string.log_close, null)
             .show()

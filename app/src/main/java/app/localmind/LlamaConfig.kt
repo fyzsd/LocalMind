@@ -30,6 +30,22 @@ data class LlamaConfig(
         get() = onlineBaseUrl.isNotBlank() && onlineModel.isNotBlank()
     companion object {
         const val DEFAULT_SYSTEM_PROMPT = "你是一个乐于助人的中文助手，回答要准确、简洁。"
+        const val DEFAULT_ONLINE_BASE_URL = "https://api.deepseek.com/v1"
+        const val DEFAULT_ONLINE_MODEL = "deepseek-chat"
+
+        /**
+         * 只填了 API Key、没填地址/模型时回落到默认在线接口，
+         * 避免保存出一份「有 key 但永远不可用」的配置。
+         * 地址没写协议头时补 https://，末尾斜杠统一去掉。
+         */
+        fun normalizeBaseUrl(raw: String): String {
+            val t = raw.trim().ifBlank { DEFAULT_ONLINE_BASE_URL }
+            val withScheme = if (t.contains("://")) t else "https://$t"
+            return withScheme.trimEnd('/')
+        }
+
+        fun normalizedOnline(baseUrl: String, model: String): Pair<String, String> =
+            normalizeBaseUrl(baseUrl) to model.trim().ifBlank { DEFAULT_ONLINE_MODEL }
 
         private const val ASSET_NAME = "localmind.json"
         private const val OVERRIDE_NAME = "localmind.json"
@@ -127,9 +143,12 @@ data class LlamaConfig(
                 showReasoning = ui?.optBoolean("show_reasoning", base.showReasoning) ?: base.showReasoning,
                 source = source,
                 onlineEnabled = online?.optBoolean("enabled", false) ?: false,
-                onlineBaseUrl = online?.optString("base_url", "").orEmpty(),
-                onlineApiKey = online?.optString("api_key", "").orEmpty(),
-                onlineModel = online?.optString("model", "").orEmpty(),
+                // 手写的 json 可能漏了 https:// 或末尾带斜杠，这里统一规整；空值保持空。
+                onlineBaseUrl = online?.optString("base_url", "").orEmpty().let {
+                    if (it.isBlank()) "" else normalizeBaseUrl(it)
+                },
+                onlineApiKey = online?.optString("api_key", "").orEmpty().trim(),
+                onlineModel = online?.optString("model", "").orEmpty().trim(),
                 onlineTimeoutMs = online?.optInt("timeout_ms", 60_000) ?: 60_000,
             )
         }
