@@ -11,6 +11,7 @@
 
     <color name="text_primary">#171A21</color>
     <color name="text_secondary">#6B7280</color>
+    <color name="text_tertiary">#9AA0A6</color>
     <color name="text_on_primary">#FFFFFF</color>
     <color name="bubble_assistant">#FFFFFF</color>
     <color name="bubble_system">#EEF1F7</color>

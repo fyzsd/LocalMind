@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.text.Html
+import android.text.TextUtils
 import android.view.View
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -37,6 +39,12 @@ class MainActivity : AppCompatActivity() {
     private var localModelName = ""
     private var nextId = 1L
 
+    /** 是否显示思考过程（CoT），默认关闭，存在 SharedPreferences。 */
+    @Volatile
+    private var showCot = false
+
+    private val prefCot = "pref_show_cot"
+
     /** 多轮上下文：token 阈值滑动窗口，保留系统预设 + 最近 3 轮 */
     private lateinit var convo: ChatHistory
     private var currentTurn: ChatHistory.Turn? = null
@@ -64,6 +72,7 @@ class MainActivity : AppCompatActivity() {
         }
         configPath = LlamaConfig.externalPath(this)?.absolutePath ?: "（不可用）"
         onlineMode = config.onlineEnabled && config.onlineConfigured
+        showCot = getSharedPreferences("localmind", MODE_PRIVATE).getBoolean(prefCot, false)
 
         setupUi()
     }
@@ -72,6 +81,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupUi() {
         adapter = ChatAdapter(messages)
+        adapter.showCot = showCot
+        b.toolbar.menu.findItem(R.id.action_show_cot)?.isChecked = showCot
         b.messages.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         b.messages.adapter = adapter
 
@@ -83,6 +94,7 @@ class MainActivity : AppCompatActivity() {
 
         b.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
+                R.id.action_show_cot -> { toggleShowCot(); true }
                 R.id.action_models -> { showModelLibrary(); true }
                 R.id.action_model -> { pickModel(); true }
                 R.id.action_online -> { toggleOnline(); true }
@@ -137,6 +149,26 @@ class MainActivity : AppCompatActivity() {
 
     // ---------------- 模型库 ----------------
 
+    /** 右上角菜单里的「显示思考过程」开关，状态持久化。 */
+    private fun toggleShowCot() {
+        showCot = !showCot
+        getSharedPreferences("localmind", MODE_PRIVATE)
+            .edit().putBoolean(prefCot, showCot).apply()
+        b.toolbar.menu.findItem(R.id.action_show_cot)?.isChecked = showCot
+        adapter.showCot = showCot
+        // 正在生成的那条默认展开，历史消息保持折叠
+        if (showCot) {
+            messages.firstOrNull { it.role == Message.Role.ASSISTANT && it.streaming }
+                ?.cotExpanded = true
+        }
+        adapter.notifyDataSetChanged()
+        Toast.makeText(
+            this,
+            if (showCot) R.string.cot_shown else R.string.cot_hidden,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
     private fun showModelLibrary() {
         val presets = ModelPreset.loadAll(this)
         if (presets.isEmpty()) {
@@ -144,6 +176,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val downloader = ModelDownloader(this)
+        val hintColor = String.format("#%06X", 0xFFFFFF and getColor(R.color.text_secondary))
+        val noteColor = String.format("#%06X", 0xFFFFFF and getColor(R.color.text_tertiary))
         val labels = presets.map { p ->
             val f = downloader.targetFile(p)
             val state = if (f.isFile && f.length() > (1L shl 20)) {
@@ -151,7 +185,17 @@ class MainActivity : AppCompatActivity() {
             } else {
                 getString(R.string.model_not_downloaded)
             }
-            "${p.name}\n${p.note} · $state"
+            // 名称下方：内存提示一行浅灰小字，再下面一行更淡的说明
+            val html = buildString {
+                append("<b>").append(TextUtils.htmlEncode(p.name)).append("</b>")
+                if (p.memory.isNotBlank()) {
+                    append("<br><small><font color=\"").append(hintColor).append("\">")
+                    append(TextUtils.htmlEncode(p.memory)).append("</font></small>")
+                }
+                append("<br><small><font color=\"").append(noteColor).append("\">")
+                append(TextUtils.htmlEncode("${p.note} · $state")).append("</font></small>")
+            }
+            Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY) as CharSequence
         }.toTypedArray()
 
         androidx.appcompat.app.AlertDialog.Builder(this)
@@ -422,6 +466,7 @@ class MainActivity : AppCompatActivity() {
 
         val answerIndex = addMessage(Message.Role.ASSISTANT, "")
         messages[answerIndex].streaming = true
+        messages[answerIndex].cotExpanded = showCot
         messages[answerIndex].source = if (usedOnline) {
             getString(R.string.source_online, config.onlineModel)
         } else {
@@ -436,15 +481,26 @@ class MainActivity : AppCompatActivity() {
         Thread {
             val filter = ThinkFilter()
             var tokens = 0
+            var lastReasoningLen = 0
             val started = SystemClock.elapsedRealtime()
             fun onPiece(piece: String) {
                 tokens++
                 val visible = filter.feed(piece)
-                if (visible.isNotEmpty()) {
+                // 只在开关打开且思考内容有增长时更新时间线，避免每个 token 都刷一遍
+                val reasoning = if (showCot && filter.reasoning.length != lastReasoningLen) {
+                    lastReasoningLen = filter.reasoning.length
+                    filter.reasoning.toString()
+                } else {
+                    null
+                }
+                if (visible.isNotEmpty() || reasoning != null) {
                     main.post {
-                        messages[answerIndex].text += visible
+                        if (reasoning != null) messages[answerIndex].reasoning = reasoning
+                        if (visible.isNotEmpty()) {
+                            messages[answerIndex].text += visible
+                            scrollToBottom()
+                        }
                         adapter.notifyItemChanged(answerIndex)
-                        scrollToBottom()
                     }
                 }
             }
@@ -464,8 +520,11 @@ class MainActivity : AppCompatActivity() {
                     )
                 }
                 val tail = filter.finish()
-                if (tail.isNotEmpty()) main.post {
-                    messages[answerIndex].text += tail
+                // 生成结束把完整思考过程存下来：之后打开开关也能看到历史 CoT
+                val finalReasoning = filter.reasoning.toString()
+                if (tail.isNotEmpty() || finalReasoning.isNotEmpty()) main.post {
+                    if (tail.isNotEmpty()) messages[answerIndex].text += tail
+                    messages[answerIndex].reasoning = finalReasoning
                     adapter.notifyItemChanged(answerIndex)
                 }
             } catch (t: Throwable) {

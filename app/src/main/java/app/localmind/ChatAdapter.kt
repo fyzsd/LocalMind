@@ -12,6 +12,9 @@ import app.localmind.databinding.ItemMessageUserBinding
 class ChatAdapter(private val items: MutableList<Message>) :
     RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
+    /** 总开关：关闭时所有思考过程都不显示。 */
+    var showCot: Boolean = false
+
     companion object {
         private const val TYPE_USER = 1
         private const val TYPE_ASSISTANT = 2
@@ -47,8 +50,26 @@ class ChatAdapter(private val items: MutableList<Message>) :
                 holder.b.bubble.text = shown
                 holder.b.source.isVisible = m.source.isNotBlank()
                 holder.b.source.text = m.source
+                bindReasoning(holder, m)
             }
             is SystemVH -> holder.b.text.text = m.text
+        }
+    }
+
+    /** 思考过程：灰色小字放在回答上方，点标题折叠/展开。 */
+    private fun bindReasoning(holder: AssistantVH, m: Message) {
+        val hasReasoning = m.reasoning.isNotBlank()
+        holder.b.cot.isVisible = showCot && hasReasoning
+        if (!showCot || !hasReasoning) return
+
+        holder.b.cotToggle.text = holder.b.root.context.getString(
+            if (m.cotExpanded) R.string.cot_header_expanded else R.string.cot_header_collapsed
+        )
+        holder.b.cotText.isVisible = m.cotExpanded
+        holder.b.cotText.text = m.reasoning.trim()
+        holder.b.cotToggle.setOnClickListener {
+            m.cotExpanded = !m.cotExpanded
+            notifyItemChanged(holder.bindingAdapterPosition)
         }
     }
 

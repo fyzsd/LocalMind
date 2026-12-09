@@ -14,6 +14,11 @@
     <string name="attach_file">添加附件</string>
     <string name="input_hint">输入消息…</string>
     <string name="menu_models">模型库（内置下载）</string>
+    <string name="menu_show_cot">显示思考过程</string>
+    <string name="cot_header_collapsed">▸ 思考过程</string>
+    <string name="cot_header_expanded">▾ 思考过程</string>
+    <string name="cot_shown">已显示思考过程</string>
+    <string name="cot_hidden">已隐藏思考过程</string>
     <string name="model_library_title">模型库</string>
     <string name="model_download_title">下载模型</string>
     <string name="model_download_msg">下载 %1$s（约 %2$d MB）？\n会自动选最快的线路。</string>

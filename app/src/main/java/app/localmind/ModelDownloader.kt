@@ -11,6 +11,8 @@ data class ModelPreset(
     val id: String,
     val name: String,
     val note: String,
+    /** 机型/内存提示，如「需要 16G 内存，质量最好」，在模型库名称下方浅灰显示。 */
+    val memory: String = "",
     val file: String,
     val sizeMb: Int,
     val urls: List<String>,
@@ -26,6 +28,7 @@ data class ModelPreset(
                     id = o.getString("id"),
                     name = o.getString("name"),
                     note = o.optString("note", ""),
+                    memory = o.optString("memory", ""),
                     file = o.getString("file"),
                     sizeMb = o.optInt("size_mb", 0),
                     urls = (0 until u.length()).map { u.getString(it) },
