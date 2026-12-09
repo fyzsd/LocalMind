@@ -39,6 +39,9 @@ object LlamaBridge {
     /** 请求中止当前生成（异步生效）。 */
     external fun nativeCancel(handle: Long)
 
+    /** 用模型分词器数 token；-1 表示不可用。 */
+    external fun nativeCountTokens(handle: Long, text: String): Int
+
     /** 取 native 侧日志（llama.cpp / ggml 的输出）。 */
     external fun nativeDumpLog(): String
 

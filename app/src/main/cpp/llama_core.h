@@ -50,6 +50,9 @@ void release(Session * s);
 bool generate(Session * s, const std::vector<ChatTurn> & history, const GenParams & params,
               const TokenCb & on_token);
 
+// 用当前模型的分词器数 token（失败返回 -1）
+int32_t count_tokens(Session * s, const std::string & text);
+
 // 把 llama.cpp / ggml 的日志重定向到内存环形缓冲，便于在 app 内查看与反馈。
 void install_logger();
 

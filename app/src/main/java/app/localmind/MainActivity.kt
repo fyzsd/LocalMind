@@ -36,8 +36,9 @@ class MainActivity : AppCompatActivity() {
     private var onlineMode = false
     private var nextId = 1L
 
-    /** 多轮上下文（role → content） */
-    private val history = mutableListOf<Pair<String, String>>()
+    /** 多轮上下文：token 阈值滑动窗口，保留系统预设 + 最近 3 轮 */
+    private lateinit var convo: ChatHistory
+    private var currentTurn: ChatHistory.Turn? = null
     private var downloading = false
     private var attachment: Attachment? = null
     private var pendingPicker: Pending = Pending.NONE
@@ -57,6 +58,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(b.root)
 
         config = LlamaConfig.load(this)
+        convo = ChatHistory(countTokens = ::countTokens, keepRecentTurns = 3).apply {
+            systemPrompt = config.systemPrompt
+        }
         configPath = LlamaConfig.externalPath(this)?.absolutePath ?: "（不可用）"
         onlineMode = config.onlineEnabled && config.onlineConfigured
 
@@ -120,7 +124,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun clearChat() {
-        synchronized(history) { history.clear() }
+        convo.clear()
+        currentTurn = null
         val removed = messages.size
         messages.clear()
         if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
@@ -387,9 +392,8 @@ class MainActivity : AppCompatActivity() {
             append(text)
         }
 
-        // 多轮：把历史一起送进去，超出预算就从最旧的开始丢
-        history.add("user" to payload)
-        trimHistory()
+        // 多轮：按 token 阈值滑动窗口，保留系统预设与最近 3 轮
+        currentTurn = convo.startTurn(payload)
 
         b.input.setText("")
         hideKeyboard()
@@ -421,7 +425,8 @@ class MainActivity : AppCompatActivity() {
             }
 
             try {
-                val snapshot = synchronized(history) { history.toList() }
+                val budget = (config.nCtx - config.maxTokens - 128).coerceAtLeast(256)
+                val snapshot = convo.messagesForRequest(budget)
                 if (onlineMode) {
                     OnlineClient.stream(config, snapshot, cancelOnline) { onPiece(it) }
                 } else {
@@ -452,11 +457,14 @@ class MainActivity : AppCompatActivity() {
                 }
                 adapter.notifyItemChanged(answerIndex)
                 val answer = messages[answerIndex].text
-                if (answer.isNotBlank() && answer != getString(R.string.empty_reply)) {
-                    synchronized(history) {
-                        history.add("assistant" to answer)
-                        trimHistoryLocked()
+                val turn = currentTurn
+                if (turn != null) {
+                    if (answer.isNotBlank() && answer != getString(R.string.empty_reply)) {
+                        convo.complete(turn, answer)
+                    } else {
+                        convo.abort(turn)
                     }
+                    currentTurn = null
                 }
                 addSystem(getString(R.string.stats_msg, tokens, tps))
                 generating = false
@@ -465,16 +473,26 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
-    /** 估算历史占用并按上下文预算裁剪（中文按 1 token≈1.5 字符保守估计）。 */
-    private fun trimHistory() {
-        synchronized(history) { trimHistoryLocked() }
-    }
-
-    private fun trimHistoryLocked() {
-        val budgetChars = ((config.nCtx - config.maxTokens) * 1.5).toInt().coerceAtLeast(800)
-        while (history.sumOf { it.first.length + it.second.length } > budgetChars && history.size > 1) {
-            history.removeAt(0)
+    /**
+     * token 计数：本地模型用真实分词器；在线/未加载时退化为估算
+     * （CJK 每字 1 token，其余按 4 字符 1 token）。
+     */
+    private fun countTokens(text: String): Int {
+        if (text.isEmpty()) return 0
+        if (!onlineMode && handle != 0L) {
+            val n = LlamaBridge.nativeCountTokens(handle, text)
+            if (n > 0) return n
         }
+        var cjk = 0
+        var other = 0
+        for (ch in text) {
+            if (ch.code in 0x2E80..0x9FFF || ch.code in 0xF900..0xFAFF || ch.code in 0xFF00..0xFFEF) {
+                cjk++
+            } else {
+                other++
+            }
+        }
+        return cjk + (other + 3) / 4
     }
 
     private fun hideKeyboard() {
@@ -568,6 +586,8 @@ class MainActivity : AppCompatActivity() {
                 )
                 val ok = LlamaConfig.save(this, updated)
                 config = LlamaConfig.load(this)
+                // 只刷新系统预设，保留当前对话历史（countTokens 会实时读 onlineMode/handle）
+                convo.systemPrompt = config.systemPrompt
                 onlineMode = config.onlineEnabled && config.onlineConfigured
                 b.toolbar.subtitle = if (onlineMode) {
                     getString(R.string.mode_online, config.onlineModel)

@@ -136,6 +136,19 @@ Session * load(const std::string & path, int n_ctx, int n_threads) {
     return s;
 }
 
+int32_t count_tokens(Session * s, const std::string & text) {
+    if (!s || !s->vocab || text.empty()) return 0;
+    std::vector<llama_token> toks(text.size() + 8);
+    int32_t n = llama_tokenize(s->vocab, text.c_str(), (int32_t) text.size(), toks.data(),
+                               (int32_t) toks.size(), false, true);
+    if (n < 0) {
+        toks.resize(-n);
+        n = llama_tokenize(s->vocab, text.c_str(), (int32_t) text.size(), toks.data(),
+                           (int32_t) toks.size(), false, true);
+    }
+    return n < 0 ? -1 : n;
+}
+
 std::string info(Session * s) {
     if (!s || !s->model) return "未加载";
     char buf[256];

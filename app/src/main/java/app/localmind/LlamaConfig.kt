@@ -16,6 +16,7 @@ data class LlamaConfig(
     val topK: Int,
     val topP: Float,
     val temperature: Float,
+    val systemPrompt: String = DEFAULT_SYSTEM_PROMPT,
     val showReasoning: Boolean,
     val source: String,
     // ---- 在线通道（可选，默认关闭）----
@@ -28,6 +29,8 @@ data class LlamaConfig(
     val onlineConfigured: Boolean
         get() = onlineBaseUrl.isNotBlank() && onlineModel.isNotBlank()
     companion object {
+        const val DEFAULT_SYSTEM_PROMPT = "你是一个乐于助人的中文助手，回答要准确、简洁。"
+
         private const val ASSET_NAME = "localmind.json"
         private const val OVERRIDE_NAME = "localmind.json"
 
@@ -92,6 +95,7 @@ data class LlamaConfig(
                     put("top_k", cfg.topK)
                     put("top_p", cfg.topP.toDouble())
                     put("temperature", cfg.temperature.toDouble())
+                    put("system_prompt", cfg.systemPrompt)
                 })
                 put("online", JSONObject().apply {
                     put("enabled", cfg.onlineEnabled)
@@ -118,6 +122,8 @@ data class LlamaConfig(
                 topP = (inf?.optDouble("top_p", base.topP.toDouble()) ?: base.topP.toDouble()).toFloat(),
                 temperature = (inf?.optDouble("temperature", base.temperature.toDouble())
                     ?: base.temperature.toDouble()).toFloat(),
+                systemPrompt = (inf ?: root).optString("system_prompt", base.systemPrompt)
+                    ?.takeIf { it.isNotBlank() } ?: base.systemPrompt,
                 showReasoning = ui?.optBoolean("show_reasoning", base.showReasoning) ?: base.showReasoning,
                 source = source,
                 onlineEnabled = online?.optBoolean("enabled", false) ?: false,
