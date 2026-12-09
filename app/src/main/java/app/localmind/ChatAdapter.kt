@@ -16,6 +16,7 @@ class ChatAdapter(private val items: MutableList<Message>) :
     var showCot: Boolean = false
 
     companion object {
+        const val PAYLOAD_STREAM = 1
         private const val TYPE_USER = 1
         private const val TYPE_ASSISTANT = 2
         private const val TYPE_SYSTEM = 3
@@ -41,19 +42,41 @@ class ChatAdapter(private val items: MutableList<Message>) :
         }
     }
 
+    override fun getItemId(position: Int): Long = items[position].id
+
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val m = items[position]
-        val shown = if (m.streaming && m.text.isEmpty()) CURSOR else m.text + if (m.streaming) CURSOR else ""
         when (holder) {
             is UserVH -> holder.b.bubble.text = m.text
             is AssistantVH -> {
-                holder.b.bubble.text = shown
                 holder.b.source.isVisible = m.source.isNotBlank()
                 holder.b.source.text = m.source
-                bindReasoning(holder, m)
+                bindAssistant(holder, m)
             }
             is SystemVH -> holder.b.text.text = m.text
         }
+    }
+
+    /** 流式更新只刷新文字，不重绑 source / 点击监听等无关内容。 */
+    override fun onBindViewHolder(
+        holder: RecyclerView.ViewHolder,
+        position: Int,
+        payloads: MutableList<Any>,
+    ) {
+        if (payloads.contains(PAYLOAD_STREAM)) {
+            if (holder is AssistantVH) bindAssistant(holder, items[position])
+            return
+        }
+        super.onBindViewHolder(holder, position, payloads)
+    }
+
+    private fun bindAssistant(holder: AssistantVH, m: Message) {
+        holder.b.bubble.text = if (m.streaming && m.text.isEmpty()) {
+            CURSOR
+        } else {
+            m.text + if (m.streaming) CURSOR else ""
+        }
+        bindReasoning(holder, m)
     }
 
     /** 思考过程：灰色小字放在回答上方，点标题折叠/展开。 */

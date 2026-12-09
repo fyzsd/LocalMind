@@ -11,7 +11,6 @@ import android.provider.DocumentsContract
 import android.text.Html
 import android.text.TextUtils
 import android.view.View
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -20,6 +19,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import app.localmind.databinding.ActivityMainBinding
 import app.localmind.databinding.DialogLocalModelsBinding
 import java.io.File
@@ -45,6 +45,16 @@ class MainActivity : AppCompatActivity() {
     /** 是否显示思考过程（CoT），默认关闭，存在 SharedPreferences。 */
     @Volatile
     private var showCot = false
+
+    /** 用户是否停在底部：往上翻历史后不再强制吸底。 */
+    private var autoFollow = true
+    private var scrollPosted = false
+
+    private val scrollRunnable = Runnable {
+        scrollPosted = false
+        if (!autoFollow || messages.isEmpty()) return@Runnable
+        b.messages.scrollToPosition(messages.size - 1)
+    }
 
     private val prefCot = "pref_show_cot"
 
@@ -83,11 +93,32 @@ class MainActivity : AppCompatActivity() {
     // ---------------- 界面装配 ----------------
 
     private fun setupUi() {
-        adapter = ChatAdapter(messages)
-        adapter.showCot = showCot
+        adapter = ChatAdapter(messages).apply {
+            setHasStableIds(true)
+            showCot = this@MainActivity.showCot
+        }
         b.toolbar.menu.findItem(R.id.action_show_cot)?.isChecked = showCot
         b.messages.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         b.messages.adapter = adapter
+        // 流式输出时禁用默认的变更动画，否则每个 token 都会闪一下
+        b.messages.itemAnimator = null
+        b.messages.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                    // 从底部开始拖动时保持跟随，往上滑后由 onScrolled 关掉
+                    autoFollow = !rv.canScrollVertically(1)
+                }
+            }
+
+            override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
+                // 用户手指拖动或惯性滑动时，按是否到底决定要不要继续吸底
+                if (rv.scrollState == RecyclerView.SCROLL_STATE_DRAGGING ||
+                    rv.scrollState == RecyclerView.SCROLL_STATE_SETTLING
+                ) {
+                    autoFollow = !rv.canScrollVertically(1)
+                }
+            }
+        })
 
         b.toolbar.subtitle = if (onlineMode) {
             getString(R.string.mode_online, config.onlineModel)
@@ -120,7 +151,13 @@ class MainActivity : AppCompatActivity() {
             )
             // 键盘弹出时输入栏要跟着上移，否则会被遮住
             val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, maxOf(bars.bottom, ime.bottom))
+            val bottom = maxOf(bars.bottom, ime.bottom)
+            // 只在值变化时重设 padding，避免每帧都触发一次整页重排
+            if (v.paddingLeft != bars.left || v.paddingTop != bars.top ||
+                v.paddingRight != bars.right || v.paddingBottom != bottom
+            ) {
+                v.setPadding(bars.left, bars.top, bars.right, bottom)
+            }
             insets
         }
 
@@ -138,13 +175,21 @@ class MainActivity : AppCompatActivity() {
 
     private fun addSystem(text: String): Int = addMessage(Message.Role.SYSTEM, text)
 
-    private fun scrollToBottom() {
-        b.messages.post { b.messages.smoothScrollToPosition((messages.size - 1).coerceAtLeast(0)) }
+    /**
+     * 吸底：同一帧内的多次请求合并成一次，用瞬移代替 smoothScroll，
+     * 避免平滑滚动和流式内容增长互相抢位置导致上下抖。
+     */
+    private fun scrollToBottom(force: Boolean = false) {
+        if (force) autoFollow = true
+        if (!autoFollow || scrollPosted) return
+        scrollPosted = true
+        if (!b.messages.post(scrollRunnable)) scrollPosted = false
     }
 
     private fun clearChat() {
         convo.clear()
         currentTurn = null
+        autoFollow = true
         val removed = messages.size
         messages.clear()
         if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
@@ -527,7 +572,6 @@ class MainActivity : AppCompatActivity() {
         currentTurn = convo.startTurn(payload)
 
         b.input.setText("")
-        hideKeyboard()
         addMessage(Message.Role.USER, text)
         attachment = null
 
@@ -540,6 +584,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.source_local, localModelName.ifBlank { getString(R.string.source_local_default) })
         }
         adapter.notifyItemChanged(answerIndex)
+        scrollToBottom(force = true) // 自己发消息时即使之前在看历史，也回到最新
 
         generating = true
         b.send.setImageResource(R.drawable.ic_stop)
@@ -550,6 +595,44 @@ class MainActivity : AppCompatActivity() {
             var tokens = 0
             var lastReasoningLen = 0
             val started = SystemClock.elapsedRealtime()
+
+            // 流式文本先攒在后台，最多每 50ms 往 UI 刷一次，减少重排次数
+            val uiLock = Any()
+            val pendingText = StringBuilder()
+            val pendingReasoning = StringBuilder()
+            var flushScheduled = false
+
+            fun drainToUi() {
+                val text: String
+                val reasoning: String
+                synchronized(uiLock) {
+                    text = pendingText.toString()
+                    pendingText.setLength(0)
+                    reasoning = pendingReasoning.toString()
+                    pendingReasoning.setLength(0)
+                    flushScheduled = false
+                }
+                if (text.isEmpty() && reasoning.isEmpty()) return
+                messages[answerIndex].text += text
+                if (reasoning.isNotEmpty()) messages[answerIndex].reasoning = reasoning
+                adapter.notifyItemChanged(answerIndex, ChatAdapter.PAYLOAD_STREAM)
+                if (text.isNotEmpty()) scrollToBottom()
+            }
+            val flushRunnable = Runnable { drainToUi() }
+
+            fun enqueue(text: String, reasoning: String?) {
+                synchronized(uiLock) {
+                    pendingText.append(text)
+                    if (reasoning != null) {
+                        pendingReasoning.setLength(0)
+                        pendingReasoning.append(reasoning)
+                    }
+                    if (flushScheduled) return
+                    flushScheduled = true
+                }
+                main.postDelayed(flushRunnable, 50)
+            }
+
             fun onPiece(piece: String) {
                 tokens++
                 val visible = filter.feed(piece)
@@ -560,16 +643,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     null
                 }
-                if (visible.isNotEmpty() || reasoning != null) {
-                    main.post {
-                        if (reasoning != null) messages[answerIndex].reasoning = reasoning
-                        if (visible.isNotEmpty()) {
-                            messages[answerIndex].text += visible
-                            scrollToBottom()
-                        }
-                        adapter.notifyItemChanged(answerIndex)
-                    }
-                }
+                if (visible.isNotEmpty() || reasoning != null) enqueue(visible, reasoning)
             }
 
             try {
@@ -588,12 +662,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val tail = filter.finish()
                 // 生成结束把完整思考过程存下来：之后打开开关也能看到历史 CoT
-                val finalReasoning = filter.reasoning.toString()
-                if (tail.isNotEmpty() || finalReasoning.isNotEmpty()) main.post {
-                    if (tail.isNotEmpty()) messages[answerIndex].text += tail
-                    messages[answerIndex].reasoning = finalReasoning
-                    adapter.notifyItemChanged(answerIndex)
-                }
+                enqueue(tail, filter.reasoning.toString().ifEmpty { null })
             } catch (t: Throwable) {
                 main.post { addSystem(getString(R.string.generate_failed, t.message ?: t.toString())) }
             }
@@ -601,7 +670,9 @@ class MainActivity : AppCompatActivity() {
             val seconds = (SystemClock.elapsedRealtime() - started) / 1000.0
             val tps = if (seconds > 0) tokens / seconds else 0.0
 
+            main.removeCallbacks(flushRunnable)
             main.post {
+                drainToUi() // 把最后一批还没刷出的 token 补上
                 messages[answerIndex].streaming = false
                 if (messages[answerIndex].text.isBlank()) {
                     messages[answerIndex].text = getString(R.string.empty_reply)
@@ -644,11 +715,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return cjk + (other + 3) / 4
-    }
-
-    private fun hideKeyboard() {
-        (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager)
-            .hideSoftInputFromWindow(b.input.windowToken, 0)
     }
 
     // ---------------- 在线 / 设置 ----------------
