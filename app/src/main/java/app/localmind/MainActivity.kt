@@ -87,6 +87,8 @@ class MainActivity : AppCompatActivity() {
                 R.id.action_model -> { pickModel(); true }
                 R.id.action_online -> { toggleOnline(); true }
                 R.id.action_online_settings -> { showSettingsDialog(); true }
+                R.id.action_prompt -> { showPromptDialog(); true }
+                R.id.action_params -> { showGenerationDialog(); true }
                 R.id.action_log -> { showLogDialog(); true }
                 R.id.action_clear -> { clearChat(); true }
                 else -> false
@@ -547,6 +549,139 @@ class MainActivity : AppCompatActivity() {
             else getString(R.string.online_off),
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    // ---------------- 系统预设 / 生成参数 ----------------
+
+    private fun dialogLabel(t: String) = android.widget.TextView(this).apply {
+        text = t
+        textSize = 12f
+        setPadding(0, dp(10), 0, dp(2))
+        setTextColor(0xFF475467.toInt())
+    }
+
+    private fun dialogField(initial: String, hint: String, numeric: Boolean): EditText =
+        EditText(this).apply {
+            setText(initial)
+            this.hint = hint
+            textSize = 13f
+            isSingleLine = true
+            inputType = if (numeric) {
+                android.text.InputType.TYPE_CLASS_NUMBER or
+                    android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+            } else {
+                android.text.InputType.TYPE_CLASS_TEXT
+            }
+        }
+
+    /** 系统预设可编辑：留空即恢复默认。 */
+    private fun showPromptDialog() {
+        val input = EditText(this).apply {
+            setText(config.systemPrompt)
+            textSize = 13f
+            gravity = android.view.Gravity.TOP or android.view.Gravity.START
+            minLines = 6
+            maxLines = 12
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            hint = getString(R.string.prompt_hint)
+        }
+
+        fun applyPrompt(text: String) {
+            val updated = config.copy(systemPrompt = text.trim())
+            val ok = LlamaConfig.save(this, updated)
+            config = LlamaConfig.load(this)
+            convo.systemPrompt = config.systemPrompt
+            addSystem(
+                if (ok) getString(R.string.prompt_saved)
+                else getString(R.string.settings_save_failed) + "：" + configPath
+            )
+        }
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.menu_prompt)
+            .setView(android.widget.ScrollView(this).apply { addView(input) })
+            .setPositiveButton(R.string.save) { _, _ -> applyPrompt(input.text.toString()) }
+            .setNeutralButton(R.string.prompt_reset) { _, _ ->
+                applyPrompt(LlamaConfig.DEFAULT_SYSTEM_PROMPT)
+            }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
+    /** 生成参数可调：非法输入回落当前值，n_ctx 按 256 对齐。 */
+    private fun showGenerationDialog() {
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+        }
+
+        box.addView(dialogLabel(getString(R.string.params_ctx)))
+        val nCtxField = dialogField(config.nCtx.toString(), "2048", true)
+        box.addView(nCtxField)
+
+        box.addView(dialogLabel(getString(R.string.params_max)))
+        val maxField = dialogField(config.maxTokens.toString(), "512", true)
+        box.addView(maxField)
+
+        box.addView(dialogLabel(getString(R.string.params_threads)))
+        val threadsField = dialogField(config.threads.toString(), "0", true)
+        box.addView(threadsField)
+
+        box.addView(dialogLabel(getString(R.string.params_topk)))
+        val topKField = dialogField(config.topK.toString(), "40", true)
+        box.addView(topKField)
+
+        box.addView(dialogLabel(getString(R.string.params_topp)))
+        val topPField = dialogField(config.topP.toString(), "0.95", true)
+        box.addView(topPField)
+
+        box.addView(dialogLabel(getString(R.string.params_temp)))
+        val tempField = dialogField(config.temperature.toString(), "0.7", true)
+        box.addView(tempField)
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.params_title)
+            .setView(android.widget.ScrollView(this).apply { addView(box) })
+            .setPositiveButton(R.string.save) { _, _ ->
+                val nCtxRaw = (nCtxField.text.toString().trim().toIntOrNull() ?: config.nCtx)
+                    .coerceIn(512, 32768)
+                val nCtx = (nCtxRaw / 256) * 256
+                val maxTok = (maxField.text.toString().trim().toIntOrNull() ?: config.maxTokens)
+                    .coerceIn(16, 8192)
+                    .coerceAtMost(nCtx - 256)
+                    .coerceAtLeast(16)
+                val threads = (threadsField.text.toString().trim().toIntOrNull() ?: config.threads)
+                    .coerceIn(0, 16)
+                val topK = (topKField.text.toString().trim().toIntOrNull() ?: config.topK)
+                    .coerceIn(1, 200)
+                val topP = (topPField.text.toString().trim().toFloatOrNull() ?: config.topP)
+                    .coerceIn(0.01f, 1f)
+                val temp = (tempField.text.toString().trim().toFloatOrNull() ?: config.temperature)
+                    .coerceIn(0f, 2f)
+
+                val needsReload = nCtx != config.nCtx || threads != config.threads
+                val updated = config.copy(
+                    nCtx = nCtx,
+                    maxTokens = maxTok,
+                    threads = threads,
+                    topK = topK,
+                    topP = topP,
+                    temperature = temp,
+                )
+                val ok = LlamaConfig.save(this, updated)
+                config = LlamaConfig.load(this)
+                if (ok) {
+                    addSystem(getString(R.string.params_saved))
+                    if (modelReady && needsReload) addSystem(getString(R.string.params_reload_hint))
+                } else {
+                    addSystem(getString(R.string.settings_save_failed) + "：" + configPath)
+                }
+            }
+            .setNegativeButton(R.string.log_close, null)
+            .show()
     }
 
     private fun showSettingsDialog() {

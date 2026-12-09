@@ -50,6 +50,20 @@
     <string name="clipboard_empty">剪贴板是空的</string>
     <string name="settings_button">在线接口设置（Key）</string>
     <string name="settings_title">在线接口设置</string>
+    <string name="menu_prompt">系统预设（Prompt）</string>
+    <string name="menu_params">生成参数（上下文 / 采样）</string>
+    <string name="prompt_hint">给模型的固定指令，留空恢复默认</string>
+    <string name="prompt_saved">系统预设已保存，下一轮生效</string>
+    <string name="prompt_reset">恢复默认</string>
+    <string name="params_title">生成参数</string>
+    <string name="params_ctx">上下文长度 n_ctx（改后需重新加载模型）</string>
+    <string name="params_max">单次最大输出 max_tokens</string>
+    <string name="params_threads">线程数 threads（0 = 自动）</string>
+    <string name="params_topk">top_k</string>
+    <string name="params_topp">top_p（0.01 – 1）</string>
+    <string name="params_temp">temperature（0 – 2）</string>
+    <string name="params_saved">生成参数已保存</string>
+    <string name="params_reload_hint">n_ctx / 线程数已改，重新加载模型后生效</string>
     <string name="cfg_preset">接口预设（默认 DeepSeek，可在 localmind.json 的 online.presets 里增删）</string>
     <string name="preset_custom">自定义</string>
     <string name="cfg_base_url">接口地址 base_url</string>
