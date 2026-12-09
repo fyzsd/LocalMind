@@ -33,6 +33,12 @@
     <string name="online_off">已切回本地模型（离线）</string>
     <string name="welcome_msg">LocalMind 已就绪。先选择 GGUF 模型（或打开在线模型），然后开始对话。</string>
     <string name="stats_msg">生成 %1$d 个 token · %2$.1f tok/s</string>
+    <string name="source_online">%1$s · 在线</string>
+    <string name="source_local">%1$s · 本地</string>
+    <string name="source_local_default">本地模型</string>
+    <string name="switched_online">已切换到在线接口：%1$s</string>
+    <string name="switched_local">已切换到本地模型（离线），不再联网</string>
+    <string name="online_saved_enabled">在线接口已启用：%1$s（菜单「切换在线模型」可切回本地）</string>
     <string name="empty_reply">（模型没有输出内容）</string>
     <string name="generate_failed">生成失败：%1$s</string>
     <string name="send">发送</string>

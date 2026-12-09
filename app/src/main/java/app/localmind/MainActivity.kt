@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private var modelReady = false
     private var generating = false
     private var onlineMode = false
+    private var localModelName = ""
     private var nextId = 1L
 
     /** 多轮上下文：token 阈值滑动窗口，保留系统预设 + 最近 3 轮 */
@@ -304,6 +305,7 @@ class MainActivity : AppCompatActivity() {
     // ---------------- 模型加载 ----------------
 
     private fun loadModel(uri: Uri) {
+        localModelName = displayNameOf(uri)
         b.toolbar.subtitle = getString(R.string.status_loading)
         addSystem(getString(R.string.log_select, uri.toString()))
 
@@ -340,6 +342,19 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    /** 取用户能看懂的文件名，用于回复里的「本地」来源标注。 */
+    private fun displayNameOf(uri: Uri): String {
+        val fromProvider = runCatching {
+            contentResolver.query(
+                uri,
+                arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                null, null, null,
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()
+        return fromProvider?.takeIf { it.isNotBlank() }
+            ?: uri.lastPathSegment?.substringAfterLast('/').orEmpty()
+    }
+
     private fun tryLoad(path: String): String? {
         val h = LlamaBridge.nativeLoadModel(path, config.nCtx, resolveThreads())
         if (h == 0L) return null
@@ -372,7 +387,10 @@ class MainActivity : AppCompatActivity() {
         val text = b.input.text.toString().trim()
         if (text.isEmpty()) return
 
-        if (onlineMode) {
+        // 这一轮用哪个通道，在发送瞬间定死；生成途中切模式不影响本轮
+        val usedOnline = onlineMode
+
+        if (usedOnline) {
             if (!config.onlineConfigured) {
                 addSystem(getString(R.string.online_not_configured))
                 return
@@ -402,6 +420,11 @@ class MainActivity : AppCompatActivity() {
 
         val answerIndex = addMessage(Message.Role.ASSISTANT, "")
         messages[answerIndex].streaming = true
+        messages[answerIndex].source = if (usedOnline) {
+            getString(R.string.source_online, config.onlineModel)
+        } else {
+            getString(R.string.source_local, localModelName.ifBlank { getString(R.string.source_local_default) })
+        }
         adapter.notifyItemChanged(answerIndex)
 
         generating = true
@@ -427,7 +450,7 @@ class MainActivity : AppCompatActivity() {
             try {
                 val budget = (config.nCtx - config.maxTokens - 128).coerceAtLeast(256)
                 val snapshot = convo.messagesForRequest(budget)
-                if (onlineMode) {
+                if (usedOnline) {
                     OnlineClient.stream(config, snapshot, cancelOnline) { onPiece(it) }
                 } else {
                     LlamaBridge.nativeGenerate(
@@ -513,6 +536,11 @@ class MainActivity : AppCompatActivity() {
         } else {
             getString(R.string.mode_local_short)
         }
+        // 把切换写进对话，避免之后分不清哪条回复是谁答的
+        addSystem(
+            if (onlineMode) getString(R.string.switched_online, config.onlineModel)
+            else getString(R.string.switched_local)
+        )
         Toast.makeText(
             this,
             if (onlineMode) getString(R.string.online_on, config.onlineModel)
@@ -650,6 +678,7 @@ class MainActivity : AppCompatActivity() {
                 ).show()
                 // 保存失败要留下可排查的痕迹，而不是只闪一下 toast
                 if (!ok) addSystem(getString(R.string.settings_save_failed) + "：" + configPath)
+                if (ok && onlineMode) addSystem(getString(R.string.online_saved_enabled, config.onlineModel))
             }
             .setNegativeButton(R.string.log_close, null)
             .show()

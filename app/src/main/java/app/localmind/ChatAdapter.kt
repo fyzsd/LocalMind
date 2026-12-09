@@ -2,6 +2,7 @@ package app.localmind
 
 import android.view.LayoutInflater
 import android.view.ViewGroup
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.RecyclerView
 import app.localmind.databinding.ItemMessageAssistantBinding
 import app.localmind.databinding.ItemMessageSystemBinding
@@ -42,7 +43,11 @@ class ChatAdapter(private val items: MutableList<Message>) :
         val shown = if (m.streaming && m.text.isEmpty()) CURSOR else m.text + if (m.streaming) CURSOR else ""
         when (holder) {
             is UserVH -> holder.b.bubble.text = m.text
-            is AssistantVH -> holder.b.bubble.text = shown
+            is AssistantVH -> {
+                holder.b.bubble.text = shown
+                holder.b.source.isVisible = m.source.isNotBlank()
+                holder.b.source.text = m.source
+            }
             is SystemVH -> holder.b.text.text = m.text
         }
     }
