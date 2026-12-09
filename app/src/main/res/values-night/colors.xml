@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">#0F1115</color>
+
+    <!-- 夜间主色略提亮，保证深色背景上的对比度 -->
+    <color name="brand_primary">#5B7CFF</color>
+    <color name="brand_primary_dark">#3F5FD8</color>
+    <color name="brand_primary_container">#1E2A4D</color>
+    <color name="on_brand_container">#DCE5FF</color>
+
+    <color name="bg_app">#0F1115</color>
+    <color name="surface">#171A21</color>
+    <color name="surface_variant">#1F232C</color>
+    <color name="divider">#272C36</color>
+    <color name="outline">#333A47</color>
+
+    <color name="text_primary">#E8EAF0</color>
+    <color name="text_secondary">#A6AEBD</color>
+    <color name="text_tertiary">#7F8896</color>
+    <color name="text_on_primary">#0B1020</color>
+
+    <color name="bubble_assistant">#1B1F27</color>
+    <color name="bubble_system">#20242D</color>
+</resources>

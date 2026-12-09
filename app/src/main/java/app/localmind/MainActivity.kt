@@ -7,10 +7,11 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
-import android.provider.DocumentsContract
 import android.text.Html
 import android.text.TextUtils
 import android.view.View
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -21,7 +22,6 @@ import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import app.localmind.databinding.ActivityMainBinding
-import app.localmind.databinding.DialogLocalModelsBinding
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -49,6 +49,9 @@ class MainActivity : AppCompatActivity() {
     /** 用户是否停在底部：往上翻历史后不再强制吸底。 */
     private var autoFollow = true
     private var scrollPosted = false
+
+    /** 用户点过输入框后，本次空会话不再显示欢迎词；清空对话时重置。 */
+    private var welcomeDismissedByFocus = false
 
     private val scrollRunnable = Runnable {
         scrollPosted = false
@@ -90,6 +93,34 @@ class MainActivity : AppCompatActivity() {
         setupUi()
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (!::adapter.isInitialized) return
+        // 从设置页回来：重新读配置，让 Prompt / 在线接口 / CoT 开关即时生效
+        config = LlamaConfig.load(this)
+        convo.systemPrompt = config.systemPrompt
+        val wasOnline = onlineMode
+        onlineMode = config.onlineEnabled && config.onlineConfigured
+        if (onlineMode != wasOnline) {
+            b.toolbar.subtitle = if (onlineMode) {
+                getString(R.string.mode_online, config.onlineModel)
+            } else {
+                getString(R.string.status_idle_short)
+            }
+        }
+        val prefShowCot = getSharedPreferences("localmind", MODE_PRIVATE)
+            .getBoolean(prefCot, false)
+        if (prefShowCot != showCot) {
+            showCot = prefShowCot
+            adapter.showCot = prefShowCot
+            if (prefShowCot) {
+                messages.firstOrNull { it.role == Message.Role.ASSISTANT && it.streaming }
+                    ?.cotExpanded = true
+            }
+            adapter.notifyDataSetChanged()
+        }
+    }
+
     // ---------------- 界面装配 ----------------
 
     private fun setupUi() {
@@ -97,7 +128,6 @@ class MainActivity : AppCompatActivity() {
             setHasStableIds(true)
             showCot = this@MainActivity.showCot
         }
-        b.toolbar.menu.findItem(R.id.action_show_cot)?.isChecked = showCot
         b.messages.layoutManager = LinearLayoutManager(this).apply { stackFromEnd = true }
         b.messages.adapter = adapter
         // 流式输出时禁用默认的变更动画，否则每个 token 都会闪一下
@@ -128,15 +158,11 @@ class MainActivity : AppCompatActivity() {
 
         b.toolbar.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                R.id.action_show_cot -> { toggleShowCot(); true }
                 R.id.action_models -> { showModelLibrary(); true }
-                R.id.action_model_dir -> { showLocalModelsDialog(); true }
                 R.id.action_model -> { pickModel(); true }
                 R.id.action_online -> { toggleOnline(); true }
-                R.id.action_online_settings -> { showSettingsDialog(); true }
-                R.id.action_prompt -> { showPromptDialog(); true }
-                R.id.action_params -> { showGenerationDialog(); true }
-                R.id.action_log -> { showLogDialog(); true }
+                R.id.action_settings -> { openSettings(); true }
+                R.id.action_about -> { startActivity(Intent(this, AboutActivity::class.java)); true }
                 R.id.action_clear -> { clearChat(); true }
                 else -> false
             }
@@ -144,6 +170,12 @@ class MainActivity : AppCompatActivity() {
 
         b.send.setOnClickListener { onSendClicked() }
         b.attach.setOnClickListener { pickFile() }
+        b.input.setOnFocusChangeListener { _, hasFocus ->
+            if (hasFocus && !hasChatHistory()) {
+                welcomeDismissedByFocus = true
+                refreshWelcome()
+            }
+        }
 
         ViewCompat.setOnApplyWindowInsetsListener(b.root) { v, insets ->
             val bars = insets.getInsets(
@@ -164,16 +196,57 @@ class MainActivity : AppCompatActivity() {
         addSystem(getString(R.string.welcome_msg))
     }
 
+    private fun openSettings() {
+        startActivityForResult(Intent(this, SettingsActivity::class.java), REQ_SETTINGS)
+    }
+
     // ---------------- 消息列表 ----------------
 
     private fun addMessage(role: Message.Role, text: String): Int {
         messages.add(Message(nextId++, role, text))
         adapter.notifyItemInserted(messages.size - 1)
         scrollToBottom()
+        refreshWelcome()
         return messages.size - 1
     }
 
     private fun addSystem(text: String): Int = addMessage(Message.Role.SYSTEM, text)
+
+    /** 没有用户/助手消息时算空会话；系统提示气泡不算聊天记录。 */
+    private fun hasChatHistory(): Boolean =
+        messages.any { it.role != Message.Role.SYSTEM }
+
+    /** 欢迎词：空会话显示，点输入框或发出第一条消息后淡出，清空对话后淡入。 */
+    private fun refreshWelcome(animate: Boolean = true) {
+        val show = !hasChatHistory() && !welcomeDismissedByFocus
+        val v = b.welcome
+        v.animate().cancel()
+        if (show) {
+            if (v.visibility == View.VISIBLE && v.alpha >= 0.99f) return
+            if (!animate) {
+                v.alpha = 1f
+                v.visibility = View.VISIBLE
+                return
+            }
+            if (v.visibility != View.VISIBLE) {
+                v.alpha = 0f
+                v.visibility = View.VISIBLE
+            }
+            v.animate().alpha(1f).setDuration(200)
+                .setInterpolator(DecelerateInterpolator()).start()
+        } else {
+            if (v.visibility != View.VISIBLE) return
+            if (!animate) {
+                v.alpha = 0f
+                v.visibility = View.GONE
+                return
+            }
+            v.animate().alpha(0f).setDuration(160)
+                .setInterpolator(AccelerateInterpolator())
+                .withEndAction { if (v.alpha == 0f) v.visibility = View.GONE }
+                .start()
+        }
+    }
 
     /**
      * 吸底：同一帧内的多次请求合并成一次，用瞬移代替 smoothScroll，
@@ -190,6 +263,7 @@ class MainActivity : AppCompatActivity() {
         convo.clear()
         currentTurn = null
         autoFollow = true
+        welcomeDismissedByFocus = false
         val removed = messages.size
         messages.clear()
         if (removed > 0) adapter.notifyItemRangeRemoved(0, removed)
@@ -197,26 +271,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------------- 模型库 ----------------
-
-    /** 右上角菜单里的「显示思考过程」开关，状态持久化。 */
-    private fun toggleShowCot() {
-        showCot = !showCot
-        getSharedPreferences("localmind", MODE_PRIVATE)
-            .edit().putBoolean(prefCot, showCot).apply()
-        b.toolbar.menu.findItem(R.id.action_show_cot)?.isChecked = showCot
-        adapter.showCot = showCot
-        // 正在生成的那条默认展开，历史消息保持折叠
-        if (showCot) {
-            messages.firstOrNull { it.role == Message.Role.ASSISTANT && it.streaming }
-                ?.cotExpanded = true
-        }
-        adapter.notifyDataSetChanged()
-        Toast.makeText(
-            this,
-            if (showCot) R.string.cot_shown else R.string.cot_hidden,
-            Toast.LENGTH_SHORT
-        ).show()
-    }
 
     private fun showModelLibrary() {
         val presets = ModelPreset.loadAll(this)
@@ -260,54 +314,6 @@ class MainActivity : AppCompatActivity() {
             }
             .setNegativeButton(R.string.log_close, null)
             .show()
-    }
-
-    /** 模型存储目录：授权一次后自动扫描，点击列表项直接加载。 */
-    private fun showLocalModelsDialog() {
-        val tree = ModelDirectory.savedTree(this)
-        val view = DialogLocalModelsBinding.inflate(layoutInflater)
-        val scanned = tree?.let { ModelDirectory.scan(this, it) }
-        val models = scanned ?: emptyList()
-
-        lateinit var dialog: androidx.appcompat.app.AlertDialog
-        val adapter = LocalModelAdapter(models) { model ->
-            dialog.dismiss()
-            loadModel(model.uri)
-        }
-        view.list.layoutManager = LinearLayoutManager(this)
-        view.list.adapter = adapter
-        view.dirPath.text = if (tree == null) {
-            getString(R.string.model_dir_unauthorized, ModelDirectory.displayPath(null))
-        } else {
-            ModelDirectory.displayPath(tree)
-        }
-        view.changeDir.setOnClickListener {
-            dialog.dismiss()
-            pickModelDir()
-        }
-        view.empty.isVisible = models.isEmpty()
-        view.empty.text = when {
-            tree == null -> getString(R.string.model_dir_not_granted)
-            scanned == null -> getString(R.string.model_dir_unreadable)
-            else -> getString(R.string.model_dir_empty)
-        }
-
-        dialog = androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(R.string.model_dir_title)
-            .setView(view.root)
-            .setNegativeButton(R.string.log_close, null)
-            .show()
-    }
-
-    private fun pickModelDir() {
-        startActivityForResult(
-            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                putExtra(DocumentsContract.EXTRA_INITIAL_URI, ModelDirectory.defaultPickerUri())
-            },
-            REQ_TREE
-        )
     }
 
     private fun confirmDownload(preset: ModelPreset) {
@@ -397,18 +403,10 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("兼容旧 API，避免引入 androidx activity-result 依赖")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_TREE) {
+        if (requestCode == REQ_SETTINGS) {
             if (resultCode == RESULT_OK) {
-                val uri = data?.data ?: return
-                runCatching {
-                    contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                }
-                ModelDirectory.saveTree(this, uri)
-                Toast.makeText(this, R.string.model_dir_saved, Toast.LENGTH_SHORT).show()
-                showLocalModelsDialog()
+                data?.getStringExtra(SettingsActivity.EXTRA_MODEL_URI)
+                    ?.let { loadModel(Uri.parse(it)) }
             }
             return
         }
@@ -1060,7 +1058,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val REQ_PICK = 1001
-        const val REQ_TREE = 1002
+        const val REQ_SETTINGS = 1003
         const val MAX_ATTACH_CHARS = 4000
     }
 }
