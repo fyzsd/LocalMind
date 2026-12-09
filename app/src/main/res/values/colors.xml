@@ -2,17 +2,24 @@
 <resources>
     <color name="ic_launcher_background">#16233B</color>
 
-    <color name="brand_primary">#3D6BF5</color>
-    <color name="brand_primary_dark">#2B4FD0</color>
+    <!-- 主色：科技蓝，和启动图标同一套冷色调 -->
+    <color name="brand_primary">#2F5CE6</color>
+    <color name="brand_primary_dark">#2346B8</color>
+    <color name="brand_primary_container">#DCE5FF</color>
+    <color name="on_brand_container">#0B1A44</color>
 
-    <color name="bg_app">#F5F6FA</color>
+    <!-- 背景用极浅灰蓝，避免纯白刺眼 -->
+    <color name="bg_app">#F4F6FB</color>
     <color name="surface">#FFFFFF</color>
-    <color name="divider">#E6E8EF</color>
+    <color name="surface_variant">#EDF1F8</color>
+    <color name="divider">#E5E9F2</color>
+    <color name="outline">#D3DAE8</color>
 
-    <color name="text_primary">#171A21</color>
-    <color name="text_secondary">#6B7280</color>
-    <color name="text_tertiary">#9AA0A6</color>
+    <color name="text_primary">#1A1A1A</color>
+    <color name="text_secondary">#5C6878</color>
+    <color name="text_tertiary">#8792A4</color>
     <color name="text_on_primary">#FFFFFF</color>
+
     <color name="bubble_assistant">#FFFFFF</color>
-    <color name="bubble_system">#EEF1F7</color>
+    <color name="bubble_system">#EDF1F8</color>
 </resources>

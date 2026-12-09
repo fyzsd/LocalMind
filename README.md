@@ -32,7 +32,7 @@
 
 到 [Releases](https://github.com/fyzsd/LocalMind/releases) 下载最新 APK。
 
-- 当前版本 **0.7.5**：新增本地模型目录自动扫描、模型列表大小/量化标签
+- 当前版本 **0.7.6**：UI 美化第一阶段（M3 主题色、气泡圆角/阴影/配色）
 - 包名 `app.localmind`，minSdk 26（Android 8.0+），仅 `arm64-v8a`
 - **debug 签名**，仅供自用/测试；商用请自行配置正式签名
 - APK 不含模型文件，也不含任何 API key

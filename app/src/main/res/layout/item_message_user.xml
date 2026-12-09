@@ -12,8 +12,11 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="52dp"
         android:background="@drawable/bg_bubble_user"
-        android:paddingHorizontal="14dp"
-        android:paddingVertical="10dp"
+        android:elevation="1dp"
+        android:fontFamily="sans-serif"
+        android:lineSpacingExtra="2dp"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="11dp"
         android:textColor="@color/text_on_primary"
         android:textIsSelectable="true"
         android:textSize="15sp" />
