@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
+import android.provider.DocumentsContract
 import android.text.Html
 import android.text.TextUtils
 import android.view.View
@@ -17,8 +18,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
 import androidx.recyclerview.widget.LinearLayoutManager
 import app.localmind.databinding.ActivityMainBinding
+import app.localmind.databinding.DialogLocalModelsBinding
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
@@ -96,6 +99,7 @@ class MainActivity : AppCompatActivity() {
             when (item.itemId) {
                 R.id.action_show_cot -> { toggleShowCot(); true }
                 R.id.action_models -> { showModelLibrary(); true }
+                R.id.action_model_dir -> { showLocalModelsDialog(); true }
                 R.id.action_model -> { pickModel(); true }
                 R.id.action_online -> { toggleOnline(); true }
                 R.id.action_online_settings -> { showSettingsDialog(); true }
@@ -213,6 +217,54 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    /** 模型存储目录：授权一次后自动扫描，点击列表项直接加载。 */
+    private fun showLocalModelsDialog() {
+        val tree = ModelDirectory.savedTree(this)
+        val view = DialogLocalModelsBinding.inflate(layoutInflater)
+        val scanned = tree?.let { ModelDirectory.scan(this, it) }
+        val models = scanned ?: emptyList()
+
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        val adapter = LocalModelAdapter(models) { model ->
+            dialog.dismiss()
+            loadModel(model.uri)
+        }
+        view.list.layoutManager = LinearLayoutManager(this)
+        view.list.adapter = adapter
+        view.dirPath.text = if (tree == null) {
+            getString(R.string.model_dir_unauthorized, ModelDirectory.displayPath(null))
+        } else {
+            ModelDirectory.displayPath(tree)
+        }
+        view.changeDir.setOnClickListener {
+            dialog.dismiss()
+            pickModelDir()
+        }
+        view.empty.isVisible = models.isEmpty()
+        view.empty.text = when {
+            tree == null -> getString(R.string.model_dir_not_granted)
+            scanned == null -> getString(R.string.model_dir_unreadable)
+            else -> getString(R.string.model_dir_empty)
+        }
+
+        dialog = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(R.string.model_dir_title)
+            .setView(view.root)
+            .setNegativeButton(R.string.log_close, null)
+            .show()
+    }
+
+    private fun pickModelDir() {
+        startActivityForResult(
+            Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                putExtra(DocumentsContract.EXTRA_INITIAL_URI, ModelDirectory.defaultPickerUri())
+            },
+            REQ_TREE
+        )
+    }
+
     private fun confirmDownload(preset: ModelPreset) {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(R.string.model_download_title)
@@ -300,6 +352,21 @@ class MainActivity : AppCompatActivity() {
     @Deprecated("兼容旧 API，避免引入 androidx activity-result 依赖")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_TREE) {
+            if (resultCode == RESULT_OK) {
+                val uri = data?.data ?: return
+                runCatching {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+                ModelDirectory.saveTree(this, uri)
+                Toast.makeText(this, R.string.model_dir_saved, Toast.LENGTH_SHORT).show()
+                showLocalModelsDialog()
+            }
+            return
+        }
         if (requestCode != REQ_PICK || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
         when (pendingPicker) {
@@ -927,6 +994,7 @@ class MainActivity : AppCompatActivity() {
 
     private companion object {
         const val REQ_PICK = 1001
+        const val REQ_TREE = 1002
         const val MAX_ATTACH_CHARS = 4000
     }
 }

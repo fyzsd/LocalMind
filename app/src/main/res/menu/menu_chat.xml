@@ -5,6 +5,7 @@
         android:checkable="true"
         android:title="@string/menu_show_cot" />
     <item android:id="@+id/action_models" android:title="@string/menu_models" />
+    <item android:id="@+id/action_model_dir" android:title="@string/menu_model_dir" />
     <item android:id="@+id/action_model" android:title="@string/choose_model" />
     <item android:id="@+id/action_online" android:title="@string/menu_online" />
     <item android:id="@+id/action_online_settings" android:title="@string/settings_button" />

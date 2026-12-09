@@ -14,6 +14,16 @@
     <string name="attach_file">添加附件</string>
     <string name="input_hint">输入消息…</string>
     <string name="menu_models">模型库（内置下载）</string>
+    <string name="menu_model_dir">模型存储目录（本地扫描）</string>
+    <string name="model_dir_title">本地模型</string>
+    <string name="model_dir_label">模型目录</string>
+    <string name="model_dir_change">更改</string>
+    <string name="model_dir_hint">只扫描目录第一层的 .gguf 文件；文件名里的 Q4_K_M 等量化等级会自动识别</string>
+    <string name="model_dir_not_granted">还没有授权模型目录。\n把 GGUF 放进 Download/LocalMind，再点「更改」选择该文件夹。</string>
+    <string name="model_dir_empty">这个目录里还没有 .gguf 文件</string>
+    <string name="model_dir_unauthorized">%1$s（未授权）</string>
+    <string name="model_dir_saved">模型目录已更新</string>
+    <string name="model_dir_unreadable">读不到该目录，请点「更改」重新授权</string>
     <string name="menu_show_cot">显示思考过程</string>
     <string name="cot_header_collapsed">▸ 思考过程</string>
     <string name="cot_header_expanded">▾ 思考过程</string>
