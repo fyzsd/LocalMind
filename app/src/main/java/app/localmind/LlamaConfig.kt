@@ -1,6 +1,7 @@
 package app.localmind
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -9,6 +10,14 @@ import org.json.JSONObject
  * 优先级：`filesDir/localmind.json`（用户自己放的可覆盖） > 内置 `assets/localmind.json` > 代码默认值。
  * 这样"开箱即用"，同时留了不改包就能调参的口子。
  */
+/** 在线接口预设：默认 DeepSeek，可在 localmind.json 的 online.presets 里增删改。 */
+data class OnlinePreset(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val model: String,
+)
+
 data class LlamaConfig(
     val nCtx: Int,
     val maxTokens: Int,
@@ -25,6 +34,9 @@ data class LlamaConfig(
     val onlineApiKey: String = "",
     val onlineModel: String = "",
     val onlineTimeoutMs: Int = 60_000,
+    // 当前选中的预设 id；"custom" 表示用户自己填的接口
+    val onlinePresetId: String = DEFAULT_ONLINE_PRESET_ID,
+    val onlinePresets: List<OnlinePreset> = DEFAULT_ONLINE_PRESETS,
 ) {
     val onlineConfigured: Boolean
         get() = onlineBaseUrl.isNotBlank() && onlineModel.isNotBlank()
@@ -46,6 +58,17 @@ data class LlamaConfig(
 
         fun normalizedOnline(baseUrl: String, model: String): Pair<String, String> =
             normalizeBaseUrl(baseUrl) to model.trim().ifBlank { DEFAULT_ONLINE_MODEL }
+
+        const val DEFAULT_ONLINE_PRESET_ID = "deepseek"
+        const val ONLINE_PRESET_CUSTOM = "custom"
+
+        /** 内置预设；外部配置里的 online.presets 会整体替换它，方便自己加服务商。 */
+        val DEFAULT_ONLINE_PRESETS: List<OnlinePreset> = listOf(
+            OnlinePreset("deepseek", "DeepSeek", DEFAULT_ONLINE_BASE_URL, DEFAULT_ONLINE_MODEL),
+            OnlinePreset("openai", "OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
+            OnlinePreset("kimi", "Kimi", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
+            OnlinePreset("siliconflow", "硅基流动", "https://api.siliconflow.cn/v1", "deepseek-ai/DeepSeek-V3"),
+        )
 
         private const val ASSET_NAME = "localmind.json"
         private const val OVERRIDE_NAME = "localmind.json"
@@ -115,14 +138,41 @@ data class LlamaConfig(
                 })
                 put("online", JSONObject().apply {
                     put("enabled", cfg.onlineEnabled)
+                    put("preset", cfg.onlinePresetId)
                     put("base_url", cfg.onlineBaseUrl)
                     put("api_key", cfg.onlineApiKey)
                     put("model", cfg.onlineModel)
                     put("timeout_ms", cfg.onlineTimeoutMs)
+                    put("presets", JSONArray().apply {
+                        for (p in cfg.onlinePresets) {
+                            put(JSONObject().apply {
+                                put("id", p.id)
+                                put("name", p.name)
+                                put("base_url", p.baseUrl)
+                                put("model", p.model)
+                            })
+                        }
+                    })
                 })
                 put("ui", JSONObject().put("show_reasoning", cfg.showReasoning))
             }
             return json.toString(2)
+        }
+
+        /** 外部 json 里的 online.presets；没有或全是坏条目时返回 null，沿用基线预设。 */
+        private fun parsePresets(arr: org.json.JSONArray?): List<OnlinePreset>? {
+            if (arr == null || arr.length() == 0) return null
+            val out = ArrayList<OnlinePreset>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val baseUrl = o.optString("base_url", "").trim()
+                val model = o.optString("model", "").trim()
+                if (baseUrl.isBlank() || model.isBlank()) continue
+                val id = o.optString("id", "").trim().ifBlank { "preset$i" }
+                val name = o.optString("name", "").trim().ifBlank { id }
+                out.add(OnlinePreset(id, name, normalizeBaseUrl(baseUrl), model))
+            }
+            return out.ifEmpty { null }
         }
 
         private fun parse(json: String, source: String, base: LlamaConfig = DEFAULT): LlamaConfig {
@@ -150,6 +200,8 @@ data class LlamaConfig(
                 onlineApiKey = online?.optString("api_key", "").orEmpty().trim(),
                 onlineModel = online?.optString("model", "").orEmpty().trim(),
                 onlineTimeoutMs = online?.optInt("timeout_ms", 60_000) ?: 60_000,
+                onlinePresetId = online?.optString("preset", "").orEmpty().ifBlank { base.onlinePresetId },
+                onlinePresets = parsePresets(online?.optJSONArray("presets")) ?: base.onlinePresets,
             )
         }
     }

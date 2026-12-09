@@ -39,6 +39,17 @@ class LlamaConfigTest {
     }
 
     @Test
+    fun `默认预设是 DeepSeek 且 id 不重复`() {
+        val presets = LlamaConfig.DEFAULT.onlinePresets
+        assertTrue(presets.size >= 2)
+        assertEquals(LlamaConfig.DEFAULT_ONLINE_PRESET_ID, presets.first().id)
+        assertEquals("DeepSeek", presets.first().name)
+        assertEquals(LlamaConfig.DEFAULT_ONLINE_BASE_URL, presets.first().baseUrl)
+        assertEquals(presets.size, presets.map { it.id }.distinct().size)
+        assertTrue(presets.all { it.baseUrl.startsWith("https://") && it.model.isNotBlank() })
+    }
+
+    @Test
     fun `空接口地址不算已配置`() {
         val cfg = LlamaConfig.DEFAULT.copy(onlineBaseUrl = "", onlineModel = "deepseek-chat")
         assertTrue(!cfg.onlineConfigured)

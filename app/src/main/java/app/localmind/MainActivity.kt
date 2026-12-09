@@ -551,10 +551,45 @@ class MainActivity : AppCompatActivity() {
 
         // 空配置时直接把默认值填进输入框（placeholder 不是值，用户很容易只贴 key 就保存）
         val defaultOnline = LlamaConfig.normalizedOnline(config.onlineBaseUrl, config.onlineModel)
+        val presets = config.onlinePresets.ifEmpty { LlamaConfig.DEFAULT_ONLINE_PRESETS }
+
+        // 预设下拉：选中即填充地址和模型，之后仍然可以直接改输入框
+        box.addView(label(getString(R.string.cfg_preset)))
+        val presetNames = presets.map { it.name } + getString(R.string.preset_custom)
+        val presetSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(
+                this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                presetNames,
+            )
+        }
+        val matched = presets.indexOfFirst {
+            it.baseUrl == defaultOnline.first && it.model == defaultOnline.second
+        }
+        presetSpinner.setSelection(if (matched >= 0) matched else presets.size, false)
+        box.addView(presetSpinner)
+
         box.addView(label(getString(R.string.cfg_base_url)))
         val baseUrl = field(defaultOnline.first, LlamaConfig.DEFAULT_ONLINE_BASE_URL)
         box.addView(label(getString(R.string.cfg_model)))
         val model = field(defaultOnline.second, LlamaConfig.DEFAULT_ONLINE_MODEL)
+
+        presetSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(
+                parent: android.widget.AdapterView<*>?,
+                view: android.view.View?,
+                position: Int,
+                id: Long,
+            ) {
+                // 只处理用户挑选预设；选「自定义」不动当前输入
+                if (position in presets.indices) {
+                    baseUrl.setText(presets[position].baseUrl)
+                    model.setText(presets[position].model)
+                }
+            }
+
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        }
         box.addView(label(getString(R.string.cfg_api_key)))
         val key = field(config.onlineApiKey, "sk-...")
         // 一个「粘贴」按钮，省得在框里长按找粘贴菜单
@@ -584,11 +619,19 @@ class MainActivity : AppCompatActivity() {
                     baseUrl.text.toString(),
                     model.text.toString(),
                 )
+                val presetIdx = presetSpinner.selectedItemPosition
+                val presetId = if (presetIdx in presets.indices) {
+                    presets[presetIdx].id
+                } else {
+                    LlamaConfig.ONLINE_PRESET_CUSTOM
+                }
                 val updated = config.copy(
                     onlineBaseUrl = url,
                     onlineModel = modelName,
                     onlineApiKey = key.text.toString().trim(),
                     onlineEnabled = true,
+                    onlinePresetId = presetId,
+                    onlinePresets = presets,
                 )
                 val ok = LlamaConfig.save(this, updated)
                 config = LlamaConfig.load(this)

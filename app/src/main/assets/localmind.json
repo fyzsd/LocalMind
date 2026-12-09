@@ -10,10 +10,37 @@
   },
   "online": {
     "enabled": false,
+    "preset": "deepseek",
     "base_url": "",
     "api_key": "",
     "model": "",
-    "timeout_ms": 60000
+    "timeout_ms": 60000,
+    "presets": [
+      {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "model": "deepseek-chat"
+      },
+      {
+        "id": "openai",
+        "name": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini"
+      },
+      {
+        "id": "kimi",
+        "name": "Kimi",
+        "base_url": "https://api.moonshot.cn/v1",
+        "model": "moonshot-v1-8k"
+      },
+      {
+        "id": "siliconflow",
+        "name": "硅基流动",
+        "base_url": "https://api.siliconflow.cn/v1",
+        "model": "deepseek-ai/DeepSeek-V3"
+      }
+    ]
   },
   "ui": {
     "show_reasoning": false
